@@ -2,6 +2,8 @@
 
 一个免安装、可离线运行的 Windows 桌面工具，用于按广东省现行统表 **GD-C1-317（2024 版）** 批量生成施工日志，支持导出 PDF / Word / HTML / Excel，表格线型按法定表式统一。
 
+> 💬 **遇到问题或有建议？欢迎到 [讨论区留言](https://github.com/bigmifeng/gd-construction-log/discussions)** —— 提问、反馈 bug、提功能建议都可以，我会定期查看并优化软件。程序报错请用 [问题反馈模板](https://github.com/bigmifeng/gd-construction-log/issues/new/choose)（带版本、系统、复现步骤）。
+
 ## 功能特性
 
 - **批量生成**：导入 Excel / Word 数据，一天一张 A4，支持合并同日同子分部。
