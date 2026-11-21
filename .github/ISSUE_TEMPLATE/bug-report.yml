@@ -1,0 +1,93 @@
+name: 🐛 问题反馈
+description: 程序报错、导出异常、表格线不对、定位失败等，请按此模板填写
+title: "[Bug] "
+labels: ["问题反馈"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量填写完整，缺少的信息我会再问你，但填得越全我定位越快。
+  - type: input
+    id: version
+    attributes:
+      label: 软件版本
+      description: 帮助 → 关于 里能看到版本号（如 r75）
+      placeholder: r75
+    validations:
+      required: false
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统
+      options:
+        - Windows 11 64位
+        - Windows 10 64位
+        - Windows 8/8.1
+        - Windows 7 SP1 64位
+        - Windows 7 SP1 32位
+        - 其他 32 位系统
+    validations:
+      required: true
+  - type: input
+    id: resolution
+    attributes:
+      label: 屏幕分辨率与缩放
+      placeholder: 1920×1080，系统缩放 125%
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题出在哪一步
+      options:
+        - 导入数据 / 生成日志
+        - 导出 PDF
+        - 导出 Word（.docx）
+        - 导出 Word 兼容版（.doc）
+        - 导出 Excel / HTML
+        - 定位 / 天气
+        - 界面显示 / 缩放
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 描述你看到的现象，越具体越好
+      placeholder: 点导出 PDF 后，表格线不见了，只剩文字
+    validations:
+      required: true
+  - type: textarea
+    id: expect
+    attributes:
+      label: 期望的结果
+      placeholder: 应该带完整表格边框
+    validations:
+      required: false
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 按顺序列出，方便我照着重现
+      placeholder: |
+        1. 导入 Excel（3 天数据）
+        2. 点「生成全部日志」
+        3. 点「导出 PDF」
+        4. 打开导出的文件
+    validations:
+      required: false
+  - type: textarea
+    id: files
+    attributes:
+      label: 相关文件 / 截图
+      description: 可直接把截图拖进来；导出文件有问题也请把原文件发我（可先压缩）
+    validations:
+      required: false
+  - type: checkboxes
+    id: check
+    attributes:
+      label: 已确认
+      options:
+        - label: 我把整个文件夹解压后再运行的（不是只拷 exe）
+        - label: 我用的是对应系统的版本（64 位系统用 Win64 包）

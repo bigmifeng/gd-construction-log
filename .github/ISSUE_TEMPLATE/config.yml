@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 💬 留言 / 提问 / 使用心得（讨论区）
+    url: https://github.com/bigmifeng/gd-construction-log/discussions
+    about: 不用提正式 Issue，直接去讨论区留言，适合提问、建议、使用心得
+  - name: 📖 使用说明
+    url: https://github.com/bigmifeng/gd-construction-log/blob/main/USAGE.md
+    about: 先看这里，很多问题已有答案

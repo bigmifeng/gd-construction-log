@@ -55,6 +55,18 @@ CHANGELOG_r70.md               历次迭代与修复记录
 
 构建便携版需要 Node.js 22+、Python 3 与 Electron 22.3.27（最后支持 Win7 且含 32 位构建的版本）。构建产物默认输出到 `_exe/dist/`，该目录已加入 `.gitignore`。
 
+## 问题反馈 / 留言
+
+使用中遇到问题、有功能建议、或想和大家交流，欢迎留言——我会定期查看并优化软件：
+
+| 渠道 | 适合 |
+|---|---|
+| 💬 [讨论区留言](https://github.com/bigmifeng/gd-construction-log/discussions) | 提问、建议、使用心得，不用提正式 Issue |
+| 🐛 [问题反馈](https://github.com/bigmifeng/gd-construction-log/issues/new/choose) | 程序报错、导出异常、表格线不对——按模板填系统和复现步骤，我好定位 |
+| 💡 [功能建议](https://github.com/bigmifeng/gd-construction-log/issues/new/choose) | 想要新功能、改进表式或导出格式 |
+
+反馈时请尽量带上：**软件版本**（帮助 → 关于）、**系统版本与分辨率**、**出问题的那一步**、**截图或导出的原始文件**。信息越全，修得越快。
+
 ## 贡献
 
 欢迎 Issue 与 Pull Request。提交前请阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md)。本项目采用 MIT 许可证，详见 [`LICENSE`](LICENSE)。

@@ -1,0 +1,40 @@
+name: 💡 功能建议
+description: 想要新功能、改进现有功能，或表式/导出格式的建议
+title: "[建议] "
+labels: ["功能建议"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决什么问题
+      description: 说说现在用起来不方便的地方，或工作中遇到的场景
+      placeholder: 每个月都要手动填项目名，希望能记住上一次的
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你希望怎么做
+      placeholder: 加一个「常用项目」下拉，自动带出历史项目名
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及哪部分
+      options:
+        - 数据导入 / 编辑
+        - 导出格式（PDF / Word / Excel）
+        - 表格线型 / 表式
+        - 定位 / 天气
+        - 界面 / 交互
+        - 其他
+    validations:
+      required: false
+  - type: textarea
+    id: sample
+    attributes:
+      label: 参考样例（可选）
+      description: 如果有筑业软件、其他工具或纸质表的截图/样式，可以发给我对照
+    validations:
+      required: false
