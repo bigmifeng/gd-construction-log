@@ -24,6 +24,20 @@ Windows 7 SP1 / 8 / 8.1 / 10 / 11，32 位与 64 位均可（提供两个便携�
 
 完整使用说明见 [`USAGE.md`](USAGE.md)（含定位、导出、表格线型、快捷键、数据安全与卸载）。
 
+## 界面预览
+
+**主界面** — 六步引导，从工程信息到生成导出：
+
+![主界面](docs/screenshots/home.png)
+
+**日志预览** — 生成的 A4 施工日志，GD-C1-317 法定表式、完整表格线：
+
+![日志预览](docs/screenshots/preview.png)
+
+**PDF 导出效果** — 1pt 矢量网格，放大不糊：
+
+![PDF 导出效果](docs/screenshots/pdf-output.png)
+
 ## 从源码运行 / 自行打包
 
 源码主体是单文件 `index.html`（内联全部依赖，可直接用浏览器打开体验界面），Windows 外壳为 Electron 22.3.27。
