@@ -29,6 +29,9 @@ _exe/state.js
 _backup_archive.zip
 _bak_*.html
 
+# 临时工具与其登录凭据（绝不入库）
+_exe/tools/
+
 # 编辑器与系统文件
 .vscode/
 .idea/

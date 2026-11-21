@@ -18,7 +18,7 @@ Windows 7 SP1 / 8 / 8.1 / 10 / 11，32 位与 64 位均可（提供两个便携�
 
 ## 快速开始
 
-1. 到本仓库 [Releases](../../releases) 下载对应系统的便携版压缩包（Win64 / Win32）。
+1. 到本仓库 [Releases](https://github.com/bigmifeng/gd-construction-log/releases) 下载对应系统的便携版压缩包（Win64 / Win32）。
 2. 把整个文件夹解压到任意位置（例如 `D:\施工日志`），**不要只拷 exe 一个文件**。
 3. 双击「施工日志批量生成器.exe」运行，免安装。
 
