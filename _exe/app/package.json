@@ -1,0 +1,10 @@
+{
+  "name": "gd-construction-log",
+  "productName": "施工日志批量生成器",
+  "version": "69.0.0",
+  "description": "广东统表 2024 版 GD-C1-317 施工日志批量生成器（离线桌面版）",
+  "main": "main.js",
+  "private": true,
+  "license": "MIT",
+  "author": "施工日志工具"
+}

@@ -1,0 +1,36 @@
+# 打包产物与验证残留（体积大，通过 GitHub Releases 分发，不进仓库）
+_exe/dist/
+_exe/verify64/
+_exe/vf/
+
+# 运行/测试生成的临时数据
+_exe/lineout/
+_exe/udd_line/
+_exe/work/
+_exe/finalcheck/
+_exe/_dbgprofile/
+
+# 一次性诊断脚本（含本机路径，无复用价值）
+_exe/fixcheck.js
+_exe/fixcheck2.js
+_exe/gridprobe.js
+_exe/linediag.js
+_exe/midprobe.js
+_exe/outall.js
+_exe/pdfcoord.js
+_exe/pdfscene.js
+_exe/printpdf.js
+_exe/pvpdf.js
+_exe/pvprobe.js
+_exe/rangepdf.js
+_exe/state.js
+
+# 备份归档
+_backup_archive.zip
+_bak_*.html
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
