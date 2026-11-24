@@ -37,3 +37,7 @@ _exe/tools/
 .idea/
 Thumbs.db
 .DS_Store
+
+# 本地验证构建与内部分析报告（含本机路径 / 体积过大）
+_exe/vf76/
+_exe/shi_template_structure.md

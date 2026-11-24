@@ -156,7 +156,7 @@ function buildMenu() {
         {
           label: "关于", click: () => dialog.showMessageBox(win, {
             type: "info", title: "关于", message: APP_TITLE, noLink: true,
-            detail: `版本 ${app.getVersion()}\n表式：广东统表 2024 版 GD-C1-317\n内核 Chromium ${process.versions.chrome}\n\n所有数据只存在本机浏览器存储里，不联网也能用。\n导出文件默认保存在「下载」文件夹。`
+            detail: `版本 ${app.getVersion()}\n模板：建筑 GD-C1-317 / 市政 施·通-6 / 园林 / 水利 / 机电 / 公路 共 6 套\n内核 Chromium ${process.versions.chrome}\n\n所有数据只存在本机浏览器存储里，不联网也能用。\n导出文件默认保存在「下载」文件夹。`
           })
         },
         { type: "separator" },
