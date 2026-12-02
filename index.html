@@ -7854,6 +7854,29 @@ async function xlsxStylePages(blob, sheetRoles){
       const rest2=rest.replace(/\s+s="\d+"/,"");
       return `<c r="${col}${rowN}" s="${sid}"${rest2}>`;
     });
+    /* 补齐合并格从属格的边框：SheetJS 只给合并区左上角写一个 <c>，
+       WPS/Excel 画合并区外框时依赖从属格也存在且带边框；缺了就只画出
+       左上角一小段线（用户看到的「漏线」/标题左上几条短横线）。 */
+    const colNo=c=>{let n=0;for(const ch of c) n=n*26+(ch.charCodeAt(0)-64);return n;};
+    const colStr=n=>{let r="";while(n>0){const q=(n-1)%26;r=String.fromCharCode(65+q)+r;n=(n-q-1)/26;}return r;};
+    const needCell={}; let mm; const mergeRe=/<mergeCell ref="([A-Z]+\d+):([A-Z]+\d+)"\/>/g;
+    while((mm=mergeRe.exec(s))){
+      const a=mm[1].match(/([A-Z]+)(\d+)/), b=mm[2].match(/([A-Z]+)(\d+)/);
+      const c1=colNo(a[1]), c2=colNo(b[1]), r1=+a[2], r2=+b[2];
+      for(let rr=r1;rr<=r2;rr++){
+        if(!needCell[rr]) needCell[rr]=new Set();
+        for(let cc=c1;cc<=c2;cc++) needCell[rr].add(cc);
+      }
+    }
+    s=s.replace(/<row r="(\d+)"([^>]*)>([\s\S]*?)<\/row>/g,(full,rn,attrs,inner)=>{
+      const ns=needCell[+rn]; if(!ns) return full;
+      let add="";
+      ns.forEach(cc=>{
+        const ref=colStr(cc)+rn;
+        if(inner.indexOf('<c r="'+ref+'"')<0) add+='<c r="'+ref+'" s="'+S.data+'"/>';
+      });
+      return '<row r="'+rn+'"'+attrs+'>'+inner+add+'</row>';
+    });
     if(!/<pageMargins/.test(s)){
       /* sheetPr 必须在 worksheet 最前，pageMargins/pageSetup 在末尾 */
       s=s.replace(/(<worksheet\b[^>]*>)/,'$1<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>');
