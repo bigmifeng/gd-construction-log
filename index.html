@@ -2256,6 +2256,7 @@ body.dark .log-page.gen .genfoot{color:#000;}
       <button class="sec" id="pvPrint">🖨 打印</button>
       <button class="sec" id="pvPdf">📕 导出 PDF</button>
       <button class="sec" id="pvDocx">📄 导出 Word</button>
+      <button class="sec" id="pvXlsx" title="导出逐页 Excel 日志表：每页一张工作表，保留表头、合并格与边框">📊 导出 Excel</button>
       <button id="pvClose">返回编辑</button>
     </div>
     <div class="pvbody"><div id="logs"></div></div>
@@ -7567,7 +7568,7 @@ function xlsxTableAoa(tab){
   });
   return {aoa,merges};
 }
-$("btnXlsxPages").addEventListener("click",async()=>{
+async function exportXlsxPages(){
   const all=[...document.querySelectorAll("#logs .log-page")];
   if(!all.length){ setStatus("还没有生成日志，请先点「🚀 生成全部日志」",true); return; }
   if(typeof XLSX==="undefined"){
@@ -7623,7 +7624,10 @@ $("btnXlsxPages").addEventListener("click",async()=>{
   const outBlob=await xlsxAddBorder(rawBlob).catch(()=>rawBlob);
   dlBlob(outBlob,xname);
   setStatus(`已导出 Excel 日志表：${tplName} ${pages.length} 页，每页一张工作表（${expScopeName(r)}）`+dlTail());
-});
+}
+/* 日志预览工具栏与「生成与导出」区共用同一套导出逻辑 */
+$("btnXlsxPages").addEventListener("click",exportXlsxPages);
+$("pvXlsx").addEventListener("click",exportXlsxPages);
 
 /* ---------- xlsx 描边：解包 → 注入 thin 边框样式 → 重打包 ---------- */
 async function unzipEntries(u8){
