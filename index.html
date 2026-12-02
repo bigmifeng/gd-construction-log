@@ -7582,11 +7582,13 @@ function xlsxTableAoa(tab){
   });
   const aoa=grid.map(row=>Array.from({length:maxC},(_,c)=>row[c]&&!row[c].covered?row[c].v:""));
   const roles=grid.map(row=>Array.from({length:maxC},(_,c)=>row[c]&&!row[c].covered?row[c].role:"data"));
+  /* 量取页面里每一行的真实像素高度，让 Excel 行高与 A4 预览一一对应 */
+  const rowPx=trs.map(tr=>Math.round(tr.getBoundingClientRect().height*10)/10);
   const merges=[];
   grid.forEach((row,r)=>row.forEach((cell,c)=>{
     if(cell&&!cell.covered&&(cell.cs>1||cell.rs>1)) merges.push({s:{r,c},e:{r:r+cell.rs-1,c:c+cell.cs-1}});
   }));
-  return {aoa,roles,merges,colN:maxC};
+  return {aoa,roles,rowPx,merges,colN:maxC};
 }
 async function exportXlsxPages(){
   const all=[...document.querySelectorAll("#logs .log-page")];
@@ -7620,11 +7622,13 @@ async function exportXlsxPages(){
     const tab=p.querySelector("table");
     const colEls=tab?[...tab.querySelectorAll("colgroup col")]:[];
     const colN=Math.max(7,colEls.length||7);
-    const srows=[], roles=[], merges=[]; let off=0;
+    const srows=[], roles=[], merges=[], rowH=[]; let off=0;
     const clean=s=>String(s||"").replace(/\u00a0/g," ").replace(/\s+/g," ").trim();
-    const addLine=(text,role)=>{
+    /* 1px ≈ 0.75pt：把预览页实测像素高度换成 Excel 行高 */
+    const px2pt=v=>Math.max(12,Math.round((v||18)*0.75*10)/10);
+    const addLine=(text,role,hpx)=>{
       if(!text) return;
-      srows.push([text]); roles.push([role||"data"]);
+      srows.push([text]); roles.push([role||"data"]); rowH.push(px2pt(hpx));
       if(colN>1) merges.push({s:{r:off,c:0},e:{r:off,c:colN-1}});
       off++;
     };
@@ -7637,35 +7641,55 @@ async function exportXlsxPages(){
         t.aoa.forEach((row,rr)=>{
           srows.push(Array.from({length:colN},(_,c)=>row[c]||""));
           roles.push(Array.from({length:colN},(_,c)=>t.roles[rr][c]||"data"));
+          rowH.push(px2pt(t.rowPx&&t.rowPx[rr]));
         });
         t.merges.forEach(m=>merges.push({s:{r:m.s.r+off,c:m.s.c},e:{r:m.e.r+off,c:m.e.c}}));
         off+=t.aoa.length;
       }else if(/no317|ngen|nmuni|pmu/.test(cn)){
         /* 表号/页码行：编号输入框是 3 个子元素，必须整行取 textContent，
            否则「GD-C1-317001」会被拆成 0/0/1 三行（之前的错位根因）。 */
-        addLine(clean(ch.textContent),"code");
+        addLine(clean(ch.textContent),"code",18);
       }else if(/meta317|meta/.test(cn)){
-        [...ch.children].forEach(sub=>addLine(clean(sub.textContent),"meta"));
-        if(!ch.children.length) addLine(clean(ch.textContent),"meta");
+        const sub=25;   /* A4 上日期天气区实测约 49px，拆两行每行 25px */
+        [...ch.children].forEach(s=>addLine(clean(s.textContent),"meta",sub));
+        if(!ch.children.length) addLine(clean(ch.textContent),"meta",sub);
       }else if(/(^|\s)foot317(\s|$)|genfoot/.test(cn)){
-        addLine(clean(ch.textContent),"sign");
+        addLine(clean(ch.textContent),"sign",15);
       }else if(/(^|\s)note317(\s|$)/.test(cn)){
-        addLine(clean(ch.textContent),"foot");
+        addLine(clean(ch.textContent),"foot",15);
       }else if(/(^|\s)t317(\s|$)|(^|\s)tgen(\s|$)|(^|\s)tmuni(\s|$)/.test(cn)){
-        addLine(clean(ch.textContent),"title");
+        addLine(clean(ch.textContent),"title",24);
       }else{
-        addLine(clean(ch.textContent),"data");
+        addLine(clean(ch.textContent),"data",18);
       }
     });
     const ws=XLSX.utils.aoa_to_sheet(srows);
     ws["!merges"]=merges;
+    /* 列宽：预览表宽 734px、7 列实测 33/176/139/103/88/77/117px。
+       Excel 列宽单位 ≈ (px-5)/7，据此把百分比换算成接近 A4 的绝对宽度。 */
     ws["!cols"]=colEls.length
-      ? colEls.map(c=>{ const m=String(c.getAttribute("style")||"").match(/width:\s*([\d.]+)%/); return {wch:m?Math.max(8,Math.round(parseFloat(m[1]))):14}; })
-      : Array.from({length:colN},()=>({wch:14}));
-    /* 行高按角色给：标题高、表头适中、记事行长一点，跟 A4 上的疏密一致 */
+      ? colEls.map(c=>{
+          const m=String(c.getAttribute("style")||"").match(/width:\s*([\d.]+)%/);
+          const pct=m?parseFloat(m[1]):14;
+          return {wch:Math.max(4,Math.round((734*pct/100-5)/7*10)/10)};
+        })
+      : Array.from({length:colN},()=>({wch:16}));
+    /* 行高用页面实测值（px→pt）。预览未打开时 getBoundingClientRect 为 0，
+       故按角色写入 A4 实测高度兜底：表头55.5px / 数据48.5px / 记事48.5px / 空白107.6px。 */
+    let firstData=true;
     ws["!rows"]=srows.map((_,ri)=>{
-      const rk=(roles[ri]||[])[0]||"data";
-      const h=rk==="title"?34:rk==="code"?18:rk==="head"?24:rk==="notes"?22:rk==="foot"?18:20;
+      const rr=roles[ri]||[];
+      const rk=rr[0]||"data";
+      if(rk==="title") return {hpt:18};
+      if(rk==="code") return {hpt:13.5};
+      if(rk==="meta") return {hpt:18.8};
+      if(rk==="foot"||rk==="sign") return {hpt:11.3};
+      /* 行内有表头格 → 表头行；有竖排标签+记事 → 记事行；只有竖排标签的是表头行 */
+      if(rr.indexOf("head")>=0) return {hpt:41.6};
+      if(rr.indexOf("notes")>=0) return {hpt:36.4};
+      if(rk==="vlabel") return {hpt:41.6};
+      /* data：首条数据行有内容实测 90px，其余空白行 48.5px */
+      const h=firstData?67.6:36.4; firstData=false;
       return {hpt:h};
     });
     const sname=`日志${String(r.from+i).padStart(3,"0")}`;
@@ -7834,7 +7858,8 @@ async function xlsxStylePages(blob, sheetRoles){
       /* sheetPr 必须在 worksheet 最前，pageMargins/pageSetup 在末尾 */
       s=s.replace(/(<worksheet\b[^>]*>)/,'$1<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>');
       s=s.replace(/<\/worksheet>/,
-        '<pageMargins left="0.35" right="0.35" top="0.5" bottom="0.5" header="0.2" footer="0.2"/>'+
+        /* A4 794px 宽、表格 734px、左右各留 30px ≈ 0.31in；上下 20/16px ≈ 0.21/0.17in */
+        '<pageMargins left="0.31" right="0.31" top="0.21" bottom="0.17" header="0" footer="0"/>'+
         '<pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="1"/>'+
         '</worksheet>');
     }

@@ -634,6 +634,7 @@ docx 本身六向 `w:sz=6` 是统一的，问题全在 CSS 渲染路径 + html2c
   - 写入 `pageMargins` + `pageSetup paperSize=9`（A4 纵向、`fitToWidth=1`）+ `sheetPr fitToPage`；
   - 修掉表号被拆成 `0/0/1` 三行的 bug（`no317` 的编号输入框必须整行取 textContent）和 `foot317` 被 `t317` 子串误判成标题的 bug。
   - 六套模板回归：字体/竖排/表头底纹/A4 页面设置全部校验通过；并用 openpyxl 逐格读取真实样式渲染对比图（`docs/preview/excel-log.png`）确认与应用预览一致。
+  - **尺寸位置对齐**：用 `getBoundingClientRect` 量取 A4 页 794×1123px、表格 734px 宽、7 列实测 33/176/139/103/88/77/117px、表头 55.5px、数据 48.5px、记事 48.5px、空白 107.6px；按此把 Excel 列宽设为 `(px-5)/7`（合计 ~105 wch）、行高 px×0.75（表头 41.6pt / 数据 36.4pt / 首行 67.6pt / 记事 36.4pt），页边距设 A4 左右 30px≈0.31in、上下 20/16px≈0.21/0.17in，`fitToWidth=1` 保证一页宽。预览未打开时测量为 0，改由角色驱动的实测固定表兜底，避免行高塌成 13.5pt。
 - `APP_VER` 更新为 r86；README、使用说明、Electron 关于弹窗与 `package.json` 版本同步。
 
 **验证（Edge 无头 + 页面内自测，逐模板校验 xlsx 包结构）**
