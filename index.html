@@ -2156,9 +2156,10 @@ body.dark .log-page.gen .genfoot{color:#000;}
       <button class="sec" id="btnDocx">📄 导出 Word（.docx）</button>
       <button class="sec" id="btnDoc">📄 导出 Word 兼容版（.doc）</button>
       <button class="sec" id="btnXlsx">📊 导出 Excel 数据表</button>
+      <button class="sec" id="btnXlsxPages" title="把生成好的每一页施工日志导出成 Excel 表格：一页一张工作表，保留表头、合并格和边框">📊 导出 Excel 日志表（逐页）</button>
       <button class="sec" id="btnExport">🌐 导出 HTML</button>
       </div>
-      <div class="hint">Word/Excel 导出后可<b>直接在 Word、WPS 里改</b>（改文字、调行高、加页都不影响表式）；HTML 版给浏览器打开用。「导出 PDF」会直接下载 <b>.pdf</b> 文件，不用经过打印框。</div>
+      <div class="hint">两种 Excel 用途不同：<b>数据表</b>＝原始行数据＋统计表，方便筛选汇总；<b>日志表（逐页）</b>＝生成好的 A4 表式，一页一张工作表，方便在 Excel / WPS 里接着改表。Word/Excel 导出后都可直接编辑；HTML 版给浏览器打开用。「导出 PDF」会直接下载 <b>.pdf</b> 文件，不用经过打印框。</div>
       <div class="hint" id="expHint" style="display:none; background:#fff8e8; border:1px dashed #e8cf9a; border-radius:8px; padding:8px 10px; color:#8a6a2f">
         ⚠ 检测到当前在<b>软件内置预览面板</b>里，浏览器会静默拦截自动下载（打印不受影响）。请先点右上角
         <button class="sec" id="btnOpenBrowser2" style="padding:3px 9px; font-size:11.5px; background:#e8f7f0; border-color:#9cd3c0; color:#176b57; font-weight:600">🌐 在浏览器打开</button>
@@ -5028,7 +5029,7 @@ $("btnPaste").addEventListener("click",()=>{
 });
 
 /* ========== 天气（NASA 长期历史 + 中国气象局近期） ========== */
-const APP_VER="2026-11-24 · r85 新增园林 / 水利 / 机电 / 公路 四套独立施工日志模板（含导入、生成、四路导出）+ r84 首页改版/三步导览/弹窗自适应/3 套版式/7 种配色";  // 内部版本号，不在界面显示
+const APP_VER="2026-12-02 · r86 新增「导出 Excel 日志表（逐页）」：每页一张工作表、保留合并格与边框，六套模板通用；r85 新增园林/水利/机电/公路四套独立模板；r84 首页改版/三步导览/弹窗自适应/3 套版式/7 种配色";  // 内部版本号，不在界面显示
 
 /* 内置常用城市坐标（免联网，NASA 可直接用） */
 const CITY_COORDS={
@@ -7542,6 +7543,86 @@ $("btnXlsx").addEventListener("click",async()=>{
   const outBlob=await xlsxAddBorder(rawBlob).catch(()=>rawBlob);
   dlBlob(outBlob,xname);
   setStatus(`已导出 Excel：数据 ${data.length} 行（11 列）+ 主要记事 + 统计概览 / 按月 / 按班组，共 5 张表`+dlTail());
+});
+
+/* ========== r86 新增：逐页 Excel 日志表（一页一张工作表，保留合并格） ==========
+   与上面的「Excel 数据表」互补：那边导出原始行 + 统计，这边导出已经生成好的
+   A4 施工日志表式，六个模板通用（建筑 / 市政 / 园林 / 水利 / 机电 / 公路）。 */
+function xlsxTableAoa(tab){
+  const aoa=[], merges=[], taken=new Set();
+  [...tab.querySelectorAll("tr")].forEach((tr,ri)=>{
+    const row=[]; let ci=0;
+    [...tr.children].forEach(td=>{
+      if(td.tagName!=="TD" && td.tagName!=="TH") return;
+      while(taken.has(ri+":"+ci)) ci++;
+      const cs=Math.max(1,parseInt(td.getAttribute("colspan"),10)||1);
+      const rs=Math.max(1,parseInt(td.getAttribute("rowspan"),10)||1);
+      const txt=(td.innerText||td.textContent||"").replace(/\u00a0/g," ").replace(/\s+/g," ").trim();
+      row[ci]=txt;
+      if(cs>1||rs>1) merges.push({s:{r:ri,c:ci},e:{r:ri+rs-1,c:ci+cs-1}});
+      for(let dr=0;dr<rs;dr++) for(let dc=0;dc<cs;dc++) if(dr||dc) taken.add((ri+dr)+":"+(ci+dc));
+      ci+=cs;
+    });
+    aoa.push(row);
+  });
+  return {aoa,merges};
+}
+$("btnXlsxPages").addEventListener("click",async()=>{
+  const all=[...document.querySelectorAll("#logs .log-page")];
+  if(!all.length){ setStatus("还没有生成日志，请先点「🚀 生成全部日志」",true); return; }
+  if(typeof XLSX==="undefined"){
+    setStatus("正在准备 Excel 组件…");
+    try{ await loadXLSX(); }catch(e){ setStatus("Excel 组件加载失败（"+((e&&e.message)||e)+"）",true); return; }
+  }
+  const r=expRange(all.length);
+  const pages=all.slice(r.from-1,r.to);
+  const g=genTpl();
+  const tplName=g?g.name:(curTpl()==="muni"?"市政施工日志":"建筑施工日志（GD-C1-317）");
+  const wb=XLSX.utils.book_new();
+
+  /* 首页目录：一眼看出是哪套模板、导了多少页，跟数据表区分开 */
+  const firstCode=pages[0]&&(pages[0].querySelector('[data-f="code"]')||{}).textContent;
+  const defCode=(g&&g.code)||String(firstCode||"").trim()||(curTpl()==="muni"?"市政施·通-6":"GD-C1-317");
+  const dir=XLSX.utils.aoa_to_sheet([
+    ["施工日志 Excel 日志表（逐页）"],
+    ["日志模板",tplName],["表号",defCode],
+    ["导出页数",pages.length],["导出范围",expScopeName(r)],
+    ["导出时间",new Date().toLocaleString()],
+    ["说明","每张工作表对应一页生成好的施工日志；需要原始行数据和统计表请用「导出 Excel 数据表」。"],
+    ["用法","Excel / WPS 打开后可直接改字、加行、调列宽；表格线已注入细边框。"]
+  ]);
+  dir["!cols"]=[{wch:14},{wch:82}];
+  XLSX.utils.book_append_sheet(wb,dir,"目录");
+
+  pages.forEach((p,i)=>{
+    const tab=p.querySelector("table");
+    if(!tab) return;
+    const {aoa,merges}=xlsxTableAoa(tab);
+    const colN=Math.max(1,...aoa.map(rw=>rw.length));
+    const titleEl=p.querySelector(".tgen, .t317, .tmuni");
+    const title=(titleEl&&titleEl.textContent||"").replace(/\s+/g," ").trim()||tplName;
+    const codeEl=p.querySelector('[data-f="code"]');
+    const code=(codeEl&&codeEl.textContent||"").replace(/\s+/g," ").trim()||defCode;
+    aoa.unshift([`${title} ｜ ${code} ｜ 第 ${r.from+i} 页 / 共 ${r.total} 页`]);
+    merges.forEach(m=>{ m.s.r++; m.e.r++; });
+    if(colN>1) merges.unshift({s:{r:0,c:0},e:{r:0,c:colN-1}});
+    const ws=XLSX.utils.aoa_to_sheet(aoa);
+    ws["!merges"]=merges;
+    const colEls=[...tab.querySelectorAll("colgroup col")];
+    ws["!cols"]=colEls.length
+      ? colEls.map(c=>{ const m=String(c.getAttribute("style")||"").match(/width:\s*([\d.]+)%/); return {wch:m?Math.max(8,Math.round(parseFloat(m[1]))):14}; })
+      : Array.from({length:colN},()=>({wch:14}));
+    ws["!rows"]=[{hpt:26}];
+    XLSX.utils.book_append_sheet(wb,ws,`日志${String(r.from+i).padStart(3,"0")}`);
+  });
+
+  if(wb.SheetNames.length<2){ setStatus("这些页面里没有找到可导出的表格",true); return; }
+  const xname=`施工日志Excel表_${tplName}_${expScopeName(r)}.xlsx`;
+  const rawBlob=new Blob([XLSX.write(wb,{bookType:"xlsx",type:"array"})],
+    {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+  const outBlob=await xlsxAddBorder(rawBlob).catch(()=>rawBlob);
+  dlBlob(outBlob,xname);
+  setStatus(`已导出 Excel 日志表：${tplName} ${pages.length} 页，每页一张工作表（${expScopeName(r)}）`+dlTail());
 });
 
 /* ---------- xlsx 描边：解包 → 注入 thin 边框样式 → 重打包 ---------- */
