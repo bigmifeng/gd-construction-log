@@ -2156,7 +2156,7 @@ body.dark .log-page.gen .genfoot{color:#000;}
       <button class="sec" id="btnDocx">📄 导出 Word（.docx）</button>
       <button class="sec" id="btnDoc">📄 导出 Word 兼容版（.doc）</button>
       <button class="sec" id="btnXlsx">📊 导出 Excel 数据表</button>
-      <button class="sec" id="btnXlsxPages" title="直接导出生成预览的原样版式（.xls），字体/竖排/合并/边框/位置与预览完全一致">📊 导出 Excel 日志表（逐页）</button>
+      <button class="sec" id="btnXlsxPages" title="导出逐页施工日志 Excel 表（.xlsx），宋体/竖排/表头/边框与预览一致">📊 导出 Excel 日志表（逐页）</button>
       <button class="sec" id="btnExport">🌐 导出 HTML</button>
       </div>
       <div class="hint">两种 Excel 用途不同：<b>数据表</b>＝原始行数据＋统计表，方便筛选汇总；<b>日志表（逐页）</b>＝生成好的 A4 表式，一页一张工作表，方便在 Excel / WPS 里接着改表。Word/Excel 导出后都可直接编辑；HTML 版给浏览器打开用。「导出 PDF」会直接下载 <b>.pdf</b> 文件，不用经过打印框。</div>
@@ -5030,7 +5030,7 @@ $("btnPaste").addEventListener("click",()=>{
 });
 
 /* ========== 天气（NASA 长期历史 + 中国气象局近期） ========== */
-const APP_VER="2026-12-03 · r87 「导出 Excel 日志表（逐页）」改为直接导出生成预览的 DOM + 同一份 CSS（Excel-HTML 工作簿 .xls），字体/竖排/合并/边框/位置与预览完全一致；r85 六套独立模板；r84 首页改版/三步导览/弹窗自适应/3 套版式/7 种配色";  // 内部版本号，不在界面显示
+const APP_VER="2026-12-03 · r87 逐页 Excel 日志表导出：xlsx 内嵌宋体/竖排/表头底色/合并格边框/A4 版式，与生成预览一致；r85 六套独立模板；r84 首页改版/三步导览/弹窗自适应/3 套版式/7 种配色";  // 内部版本号，不在界面显示
 
 /* 内置常用城市坐标（免联网，NASA 可直接用） */
 const CITY_COORDS={
@@ -7593,41 +7593,119 @@ function xlsxTableAoa(tab){
 async function exportXlsxPages(){
   const all=[...document.querySelectorAll("#logs .log-page")];
   if(!all.length){ setStatus("还没有生成日志，请先点「🚀 生成全部日志」",true); return; }
+  if(typeof XLSX==="undefined"){
+    setStatus("正在准备 Excel 组件…");
+    try{ await loadXLSX(); }catch(e){ setStatus("Excel 组件加载失败（"+((e&&e.message)||e)+"）",true); return; }
+  }
   const r=expRange(all.length);
   const pages=all.slice(r.from-1,r.to);
   const g=genTpl();
   const tplName=g?g.name:(curTpl()==="muni"?"市政施工日志":"建筑施工日志（GD-C1-317）");
+  const wb=XLSX.utils.book_new();
 
-  /* ===== r86 终版：直接导出「生成预览」的 DOM + 同一份 CSS =====
-     之前用 SheetJS 手工把页面重建成网格，和预览是两套逻辑：标题多空白行、
-     竖排/边框/字号/位置反复对不上（用户多次反馈）。这里改为把 #logs 里已经
-     渲染好的 .log-page 原样克隆出来，连同页面 CSS 一起写成 Excel 能打开的
-     HTML 工作簿（.xls）。导出内容与屏幕预览同源，版式/尺寸/位置一模一样。
-     Word / Excel / WPS 均支持打开这种 HTML 表格工作簿。 */
-  const css=[...document.querySelectorAll("style")].map(s=>s.textContent).join("\n");
-  const exportCss=`
-@page{size:A4 portrait;margin:0}
-html,body{margin:0;padding:0;background:#fff}
-.log-page{box-shadow:none!important;margin:0!important;page-break-after:always;break-after:page}
-.log-page:last-child{page-break-after:auto}
-`;
-  /* 每页一个 HTML 片段：清掉可编辑标记，内容/样式一律保留预览原样 */
-  const pagesHtml=pages.map(p=>{
-    const c=p.cloneNode(true);
-    c.querySelectorAll("[contenteditable]").forEach(el=>{
-      el.removeAttribute("contenteditable");
-      el.removeAttribute("data-d"); el.removeAttribute("data-f"); el.removeAttribute("data-row");
+  /* 首页目录：一眼看出是哪套模板、导了多少页，跟数据表区分开 */
+  const firstCode=pages[0]&&(pages[0].querySelector('[data-f="code"]')||{}).textContent;
+  const defCode=(g&&g.code)||String(firstCode||"").trim()||(curTpl()==="muni"?"市政施·通-6":"GD-C1-317");
+  const dir=XLSX.utils.aoa_to_sheet([
+    ["施工日志 Excel 日志表（逐页）"],
+    ["日志模板",tplName],["表号",defCode],
+    ["导出页数",pages.length],["导出范围",expScopeName(r)],
+    ["导出时间",new Date().toLocaleString()],
+    ["说明","每张工作表对应一页生成好的施工日志；需要原始行数据和统计表请用「导出 Excel 数据表」。"],
+    ["用法","Excel / WPS 打开后可直接改字、加行、调列宽；表格线已注入细边框。"]
+  ]);
+  dir["!cols"]=[{wch:14},{wch:82}];
+  XLSX.utils.book_append_sheet(wb,dir,"目录");
+
+  const sheetRoles={};   // sheet 名 → 每格角色矩阵，交给样式注入函数按角色上字体/对齐
+  pages.forEach((p,i)=>{
+    const tab=p.querySelector("table");
+    const colEls=tab?[...tab.querySelectorAll("colgroup col")]:[];
+    const colN=Math.max(7,colEls.length||7);
+    const srows=[], roles=[], merges=[], rowH=[]; let off=0;
+    const clean=s=>String(s||"").replace(/\u00a0/g," ").replace(/\s+/g," ").trim();
+    /* 1px ≈ 0.75pt：把预览页实测像素高度换成 Excel 行高 */
+    const px2pt=v=>Math.max(12,Math.round((v||18)*0.75*10)/10);
+    const addLine=(text,role,hpx)=>{
+      if(!text) return;
+      srows.push([text]); roles.push([role||"data"]); rowH.push(px2pt(hpx));
+      if(colN>1) merges.push({s:{r:off,c:0},e:{r:off,c:colN-1}});
+      off++;
+    };
+    /* 按页面 DOM 顺序还原：标题 / 表号 / 日期天气 / 主表 / 签字栏 / 注释，
+       不再只导 table，否则建筑页的 meta317、foot317、note317 全丢掉。 */
+    [...p.children].forEach((ch,ci)=>{
+      const cn=String(ch.className||"");
+      if(ch.classList.contains("tblwrap") && tab){
+        const t=xlsxTableAoa(tab);
+        t.aoa.forEach((row,rr)=>{
+          srows.push(Array.from({length:colN},(_,c)=>row[c]||""));
+          roles.push(Array.from({length:colN},(_,c)=>t.roles[rr][c]||"data"));
+          rowH.push(px2pt(t.rowPx&&t.rowPx[rr]));
+        });
+        t.merges.forEach(m=>merges.push({s:{r:m.s.r+off,c:m.s.c},e:{r:m.e.r+off,c:m.e.c}}));
+        off+=t.aoa.length;
+      }else if(/no317|ngen|nmuni|pmu/.test(cn)){
+        /* 表号/页码行：编号输入框是 3 个子元素，必须整行取 textContent，
+           否则「GD-C1-317001」会被拆成 0/0/1 三行（之前的错位根因）。 */
+        addLine(clean(ch.textContent),"code",18);
+      }else if(/meta317|meta/.test(cn)){
+        const sub=25;   /* A4 上日期天气区实测约 49px，拆两行每行 25px */
+        [...ch.children].forEach(s=>addLine(clean(s.textContent),"meta",sub));
+        if(!ch.children.length) addLine(clean(ch.textContent),"meta",sub);
+      }else if(/(^|\s)foot317(\s|$)|genfoot/.test(cn)){
+        addLine(clean(ch.textContent),"sign",15);
+      }else if(/(^|\s)note317(\s|$)/.test(cn)){
+        addLine(clean(ch.textContent),"foot",15);
+      }else if(/(^|\s)t317(\s|$)|(^|\s)tgen(\s|$)|(^|\s)tmuni(\s|$)/.test(cn)){
+        addLine(clean(ch.textContent),"title",24);
+      }else{
+        addLine(clean(ch.textContent),"data",18);
+      }
     });
-    return c.outerHTML;
-  }).join("\n");
+    const ws=XLSX.utils.aoa_to_sheet(srows);
+    ws["!merges"]=merges;
+    /* 列宽：预览表宽 734px、7 列实测 33/176/139/103/88/77/117px。
+       Excel 列宽单位 ≈ (px-5)/7，据此把百分比换算成接近 A4 的绝对宽度。 */
+    ws["!cols"]=colEls.length
+      ? colEls.map(c=>{
+          const m=String(c.getAttribute("style")||"").match(/width:\s*([\d.]+)%/);
+          const pct=m?parseFloat(m[1]):14;
+          return {wch:Math.max(4,Math.round((734*pct/100-5)/7*10)/10)};
+        })
+      : Array.from({length:colN},()=>({wch:16}));
+    /* 行高用页面实测值（px→pt）。预览未打开时 getBoundingClientRect 为 0，
+       故按角色写入 A4 实测高度兜底：表头55.5px / 数据48.5px / 记事48.5px / 空白107.6px。 */
+    let firstData=true;
+    ws["!rows"]=srows.map((_,ri)=>{
+      const rr=roles[ri]||[];
+      const rk=rr[0]||"data";
+      if(rk==="title") return {hpt:18};
+      if(rk==="code") return {hpt:13.5};
+      if(rk==="meta") return {hpt:18.8};
+      if(rk==="foot"||rk==="sign") return {hpt:11.3};
+      /* 行内有表头格 → 表头行；有竖排标签+记事 → 记事行；只有竖排标签的是表头行 */
+      if(rr.indexOf("head")>=0) return {hpt:41.6};
+      if(rr.indexOf("notes")>=0) return {hpt:36.4};
+      if(rk==="vlabel") return {hpt:41.6};
+      /* data：首条数据行有内容实测 90px，其余空白行 48.5px */
+      const h=firstData?67.6:36.4; firstData=false;
+      return {hpt:h};
+    });
+    const sname=`日志${String(r.from+i).padStart(3,"0")}`;
+    sheetRoles[sname]=roles;
+    XLSX.utils.book_append_sheet(wb,ws,sname);
+  });
 
-  const html='<html xmlns:o="urn:schemas-microsoft-com:office:office" '+
-    'xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">'+
-    '<head><meta charset="utf-8"><title>施工日志_'+esc(tplName)+'</title>'+
-    '<style>'+css+'\n'+exportCss+'</style></head><body>'+pagesHtml+'</body></html>';
-  const xname=`施工日志_${tplName}_${expScopeName(r)}.xls`;
-  dlBlob(new Blob(["\ufeff"+html],{type:"application/vnd.ms-excel;charset=utf-8"}),xname);
-  setStatus(`已导出 Excel 日志表：${tplName} ${pages.length} 页，与生成预览同版式（${expScopeName(r)}）`+dlTail());
+  if(wb.SheetNames.length<2){ setStatus("这些页面里没有找到可导出的表格",true); return; }
+  const xname=`施工日志Excel表_${tplName}_${expScopeName(r)}.xlsx`;
+  const rawBlob=new Blob([XLSX.write(wb,{bookType:"xlsx",type:"array"})],
+    {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+  const outBlob=await xlsxStylePages(rawBlob,sheetRoles).catch(e=>{
+    console.warn("样式注入失败，退回无样式版本：",e); return xlsxAddBorder(rawBlob).catch(()=>rawBlob);
+  });
+  dlBlob(outBlob,xname);
+  setStatus(`已导出 Excel 日志表：${tplName} ${pages.length} 页，每页一张工作表（${expScopeName(r)}）`+dlTail());
 }
 /* 日志预览工具栏与「生成与导出」区共用同一套导出逻辑 */
 $("btnXlsxPages").addEventListener("click",exportXlsxPages);

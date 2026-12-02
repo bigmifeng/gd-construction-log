@@ -652,15 +652,11 @@ docx 本身六向 `w:sz=6` 是统一的，问题全在 CSS 渲染路径 + html2c
 - 每套模板均实际触发按钮 → 截获导出的 xlsx blob → 解包核对 `xl/worksheets/sheet*.xml` 数量、表号与目录表文字，文件大小 31–38 KB，无 JS 异常。
 - 便携包 Win64 / Win32 同步新版 `index.html`，版本号 86.0.0，重新打包并上传 GitHub Release r86。
 
-## r87（2026-12-03）逐页 Excel 导出改为「预览 DOM 原样导出」，彻底解决与预览不一致
 
-**背景**：r86 用 SheetJS 把页面手工重建成网格，和预览是两套独立逻辑；用户多次反馈标题多空白行、竖排/边框/字号/位置对不上、合并格漏线，反复修补仍无法完全一致。
+## r87（2026-12-03）逐页 Excel 导出修复：撤销 Excel-HTML、回归 xlsx 真样式
 
-**根本解决**：
-- `exportXlsxPages()` 改为：把 `#logs` 里**已经渲染好的 `.log-page` 原样克隆**，连同**页面同一份 CSS** 写成 Excel/WPS 可打开的 HTML 工作簿（`.xls`）。
-  - 导出内容与屏幕预览同源，标题/表号/日期天气/竖排标签/表头/记事/签字栏/注释、字体字号、列宽行高、边框、位置**一模一样**，不再手工换算。
-  - 清掉 `contenteditable` 等编辑标记，纯静态内容；每页一个 `.log-page` 块，A4 分页。
-  - 跟随「全部页 / 自定义第 X–Y 页」范围；六套模板通用。
-- 保留「导出 Excel 数据表」为真正的 `.xlsx`（原始行 + 统计），两者用途区分不变。
-
-**验证**：六套模板（gd317/muni/garden/water/mep/road）逐套触发预览工具栏「📊 导出 Excel」→ 截获导出内容，核对标题、CSS、表格、竖排标签、记事区、签字栏、DOM 块数=页数，全部通过；DOM 原样渲染截图（`docs/preview/excel-log.png`）与预览一致。
+- 中途曾把逐页导出改成 Excel-HTML（.xls，直接导出预览 DOM+CSS），用户截图证实 **WPS 不认 CSS 类选择器**：标题变左对齐小字、表头浅蓝底纹、竖排标签变斜体横排、签字栏编号框值被当文字——样式全丢，是倒退。
+- **撤销该改动，`exportXlsxPages()` 回归 SheetJS xlsx 方案**（样式写进文件本身，WPS/Excel 必定认）：
+  - openpyxl 客观核对真实导出：A1 标题 SimSun 16 粗居中、A2 表号 SimSun 9 右对齐、表头 SimSun 10 粗 + 灰底 FFF2F2F2、竖排标签 `textRotation=255`（非斜体）、签字栏占位横线（非数字）、A4 paperSize=9 fitToWidth=1、合并格从属格补全边框。
+  - 六套模板回归全通过。
+- 教训：Excel/WPS 打开 HTML-`.xls` 会套用自身默认样式、忽略 CSS 类；要保真必须用真正的 xlsx 并把样式写进 styles.xml。
