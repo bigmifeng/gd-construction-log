@@ -7562,7 +7562,7 @@ const GD_FONTMAP={"FangSong":"仿宋","STFangsong":"仿宋","仿宋":"仿宋","S
   "Songti SC":"宋体","Microsoft YaHei":"微软雅黑","微软雅黑":"微软雅黑","KaiTi":"楷体","楷体":"楷体",
   "SimHei":"黑体","黑体":"黑体","NSimSun":"新宋体","新宋体":"新宋体"};
 function gdX(s){
-  /* 去掉 XML 不允许的控制字符（ - 等），否则 Excel 打开会提示修复 */
+  /* 去掉 XML 不允许的控制字符（\u0000-\u0008 等），否则 Excel 打开会提示修复 */
   return String(s==null?"":s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,"")
     .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 }
@@ -7743,6 +7743,14 @@ function gdMeasure(p){
   blocks.forEach(b=>{
     let [c1,c2]=spanX(b.r.left,b.r.right);
     const [r1,r2]=spanY(b.r.top,b.r.bottom);
+    /* 表号右边的编号方框：数字交给图形层的方框显示，格子里只留「GD-C1-317」 */
+    let txtIn=null;
+    const sqs=[...b.el.querySelectorAll(".sq")];
+    if(sqs.length){
+      let t=gdText(b.el);
+      sqs.slice().reverse().forEach(sq=>{ const q=gdText(sq); if(q&&t.endsWith(q)) t=t.slice(0,t.length-q.length); });
+      txtIn=t.replace(/[ \t]+$/,"");
+    }
     /* 表格外的文字行不在格子里，Excel 单元格左右各有约 2px 内缩，
        合并区刚好等于文字宽度就会多折一行；这里往右留 12px 余量，撞到别的块就退回。 */
     if(c2<NC-1){
@@ -7751,11 +7759,33 @@ function gdMeasure(p){
       const wide=Math.max(c2,j-1);
       if(wide>c2&&!hit(r1,c1,r2,wide)) c2=wide;
     }
-    place(b.el,r1,c1,r2,c2,false,b.r.left-BX[c1]);
+    place(b.el,r1,c1,r2,c2,false,b.r.left-BX[c1],txtIn);
+    /* 数字已经从格子里拿掉、交给方框了，正文得往左让出方框的宽度，
+       否则右对齐的「GD-C1-317」会钻到方框底下（Excel 用缩进等效实现）。 */
+    if(sqs.length){
+      const firstLeft=Math.min.apply(null,sqs.map(sq=>sq.getBoundingClientRect().left));
+      const o=G.get(r1+"_"+c1);
+      if(o&&o.st) o.st=Object.assign({},o.st,{ind:Math.max(0,Math.round((BX[NC]-firstLeft)/7))});
+    }
   });
   const cols=[]; for(let i=0;i<NC;i++) cols.push(BX[i+1]-BX[i]);
   const rows=[]; for(let i=0;i<NR;i++) rows.push(BY[i+1]-BY[i]);
-  return {cols, rows, G, merges, NC, NR, base:table?gdStyleOf(table):gdStyleOf(p),
+  /* 编号方框：Excel 的合并格里画不出内嵌小方框，改用「图形层」叠一个空心矩形，
+     位置尺寸全按实测像素换算 EMU（1px=9525），跟着单元格一起缩放，不占行列。 */
+  const EMU=9525, boxes=[];
+  blocks.forEach(b=>{
+    [...b.el.querySelectorAll(".sq")].forEach(sq=>{
+      const r=sq.getBoundingClientRect();
+      if(r.width<3||r.height<3) return;
+      let c=0, ry=0;
+      for(let i=0;i<NC;i++) if(BX[i]-0.5<=r.left) c=i;
+      for(let i=0;i<NR;i++) if(BY[i]-0.5<=r.top) ry=i;
+      boxes.push({c, row:ry,
+        dx:Math.round((r.left-BX[c])*EMU), dy:Math.round((r.top-BY[ry])*EMU),
+        cx:Math.round(r.width*EMU), cy:Math.round(r.height*EMU), t:gdText(sq)});
+    });
+  });
+  return {cols, rows, G, merges, boxes, NC, NR, base:table?gdStyleOf(table):gdStyleOf(p),
     margin:{l:(BX[0]-pr.left)/96, t:(BY[0]-pr.top)/96,
             r:(pr.right-BX[NC])/96, b:(pr.bottom-BY[NR])/96}};
 }
@@ -7843,7 +7873,7 @@ async function gdWriteXlsx(sheets){
     x+='<pageMargins left="'+num(margin.l)+'" right="'+num(margin.r)+'" top="'+num(margin.t)+
        '" bottom="'+num(margin.b)+'" header="0" footer="0"/>'+
        '<pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="1" horizontalDpi="96" verticalDpi="96"/>'+
-       '<headerFooter/></worksheet>';
+       '<headerFooter/>'+(sh.boxes&&sh.boxes.length?'<drawing r:id="rIdDrw"/>':'')+'</worksheet>';
     xmls.push(x);
   });
   const styles='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
@@ -7867,6 +7897,36 @@ async function gdWriteXlsx(sheets){
     sheets.map((sh,i)=>'<Relationship Id="rId'+(i+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join("")+
     '<Relationship Id="rId'+(sheets.length+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'+
     '</Relationships>';
+  /* 每个带编号方框的工作表配一个 drawing 部件 + 表关系（方框是图形层，不占行列） */
+  const drawParts=[], ctExtra=[];
+  sheets.forEach((sh,si)=>{
+    if(!(sh.boxes&&sh.boxes.length)) return;
+    const di=drawParts.filter(f=>/^xl\/drawings/.test(f.name)).length+1;
+    const sp=sh.boxes.map((b,k)=>'<xdr:oneCellAnchor>'+
+      '<xdr:from><xdr:col>'+b.c+'</xdr:col><xdr:colOff>'+b.dx+'</xdr:colOff>'+
+      '<xdr:row>'+b.row+'</xdr:row><xdr:rowOff>'+b.dy+'</xdr:rowOff></xdr:from>'+
+      '<xdr:ext cx="'+b.cx+'" cy="'+b.cy+'"/>'+
+      '<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="'+(k+2)+'" name="编号框'+(k+1)+'"/>'+
+      '<xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr>'+
+      '<a:xfrm><a:off x="0" y="0"/><a:ext cx="'+b.cx+'" cy="'+b.cy+'"/></a:xfrm>'+
+      '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>'+
+      '<a:ln w="9525"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></xdr:spPr>'+
+      '<xdr:txBody><a:bodyPr lIns="0" rIns="0" tIns="0" bIns="0" anchor="ctr" anchorCtr="1" wrap="none"/>'+
+      '<a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="zh-CN" sz="1000">'+
+      '<a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="宋体"/><a:ea typeface="宋体"/>'+
+      '</a:rPr><a:t>'+(b.t?gdX(b.t):"")+'</a:t></a:r><a:endParaRPr lang="zh-CN" sz="1000"/></a:p></xdr:txBody>'+
+      '</xdr:sp><xdr:clientData/></xdr:oneCellAnchor>').join("");
+    drawParts.push({name:"xl/drawings/drawing"+di+".xml",data:enc.encode(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+      '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '+
+      'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'+sp+'</xdr:wsDr>')});
+    drawParts.push({name:"xl/worksheets/_rels/sheet"+(si+1)+".xml.rels",data:enc.encode(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+      '<Relationship Id="rIdDrw" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" '+
+      'Target="../drawings/drawing'+di+'.xml"/></Relationships>')});
+    ctExtra.push('<Override PartName="/xl/drawings/drawing'+di+'.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>');
+  });
   const ct='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'+
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'+
@@ -7874,7 +7934,7 @@ async function gdWriteXlsx(sheets){
     '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'+
     '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+
     sheets.map((sh,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join("")+
-    '</Types>';
+    ctExtra.join("")+'</Types>';
   const root='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
     '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'+
@@ -7887,6 +7947,7 @@ async function gdWriteXlsx(sheets){
     {name:"xl/styles.xml",data:enc.encode(styles)}
   ];
   xmls.forEach((sx,i)=>files.push({name:"xl/worksheets/sheet"+(i+1)+".xml",data:enc.encode(sx)}));
+  drawParts.forEach(f=>files.push(f));
   const zip=zipStore(files);
   return new Blob([await zip.arrayBuffer()],
     {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
@@ -7939,7 +8000,7 @@ async function exportXlsxPagesCore(all){
     if(m&&m.NC>0&&m.NR>0){
       const nm="日志"+String(r.from+i).padStart(3,"0");
       sheets.push({name:nm, cols:m.cols, rows:m.rows, G:m.G, merges:m.merges,
-        NC:m.NC, NR:m.NR, base:m.base, margin:m.margin});
+        boxes:m.boxes, NC:m.NC, NR:m.NR, base:m.base, margin:m.margin});
     }
   });
   if(sheets.length<2){ setStatus("这些页面里没有找到可导出的表格",true); return; }
