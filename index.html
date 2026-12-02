@@ -7546,166 +7546,405 @@ $("btnXlsx").addEventListener("click",async()=>{
   setStatus(`已导出 Excel：数据 ${data.length} 行（11 列）+ 主要记事 + 统计概览 / 按月 / 按班组，共 5 张表`+dlTail());
 });
 
-/* ========== r86 新增：逐页 Excel 日志表（一页一张工作表，保留合并格） ==========
-   与上面的「Excel 数据表」互补：那边导出原始行 + 统计，这边导出已经生成好的
-   A4 施工日志表式，六个模板通用（建筑 / 市政 / 园林 / 水利 / 机电 / 公路）。 */
-function xlsxTableAoa(tab){
-  /* 先铺满一张网格：合并格只把文字放在左上角，其余格标记 covered，
-     这样后续行/列不会把「施工内容」「主要记事」这类竖排标签挤到 A 列。
-     同时记录每格角色 role，供后面写进 xlsx 样式表（宋体/加粗/竖排/居中）。 */
-  const trs=[...tab.querySelectorAll("tr")], grid=[]; let maxC=0;
-  trs.forEach((tr,ri)=>{
-    if(!grid[ri]) grid[ri]=[];
-    let ci=0;
-    [...tr.children].forEach(td=>{
-      if(td.tagName!=="TD" && td.tagName!=="TH") return;
-      while(grid[ri][ci]) ci++;
-      const cs=Math.max(1,parseInt(td.getAttribute("colspan"),10)||1);
-      const rs=Math.max(1,parseInt(td.getAttribute("rowspan"),10)||1);
-      let txt=(td.innerText||td.textContent||"").replace(/\u00a0/g," ").replace(/\s+/g," ").trim();
-      const cls=String(td.className||"");
-      const isV=/(\b|^)(v|vv)(\s|$)/.test(cls) && /^[\u4e00-\u9fa5]{2,4}$/.test(txt);
-      let role="data";
-      /* 真竖排交给 xlsx 的 textRotation=255，不要再用 \n 拆字 */
-      if(isV) role="vlabel";
-      else if(td.tagName==="TH" || /\b(lb|tight|gh)\b/.test(cls)) role="head";
-      else if(/\b(nt|gmemo)\b/.test(String(tr.className||"")) || /\b(gmemo)\b/.test(cls)) role="notes";
-      else if(/\b(val|vv|gv|gn)\b/.test(cls)) role="data";
-      grid[ri][ci]={v:txt,role,cs,rs};
-      for(let dr=0;dr<rs;dr++) for(let dc=0;dc<cs;dc++){
-        if(!grid[ri+dr]) grid[ri+dr]=[];
-        if(!grid[ri+dr][ci+dc]) grid[ri+dr][ci+dc]={v:"",role:"data",covered:true};
-      }
-      maxC=Math.max(maxC,ci+cs);
-      ci+=cs;
-    });
-  });
-  const aoa=grid.map(row=>Array.from({length:maxC},(_,c)=>row[c]&&!row[c].covered?row[c].v:""));
-  const roles=grid.map(row=>Array.from({length:maxC},(_,c)=>row[c]&&!row[c].covered?row[c].role:"data"));
-  /* 量取页面里每一行的真实像素高度，让 Excel 行高与 A4 预览一一对应 */
-  const rowPx=trs.map(tr=>Math.round(tr.getBoundingClientRect().height*10)/10);
-  const merges=[];
-  grid.forEach((row,r)=>row.forEach((cell,c)=>{
-    if(cell&&!cell.covered&&(cell.cs>1||cell.rs>1)) merges.push({s:{r,c},e:{r:r+cell.rs-1,c:c+cell.cs-1}});
-  }));
-  return {aoa,roles,rowPx,merges,colN:maxC};
+/* ========== r88：逐页 Excel 日志表（量测驱动，像素级还原预览） ==========
+   旧做法是「按角色猜」字号 / 行高 / 列宽 / 合并区，猜出来总与预览差一点。
+   新做法是「量了再写」——
+     ① 导出瞬间直接量预览 DOM：每个文字块的真实 left/top/right/bottom、
+        computedStyle 的字号 / 字重 / 对齐 / 颜色 / 底纹 / 边框；
+     ② 1px = 0.75pt，实测像素直接换成 Excel 行高列宽，按实测边界切行切列、
+        按实测矩形建合并格，不再有「估」的成分；
+     ③ 文字按浏览器实际换行位置写 \n（竖排标签天然逐字一行），不分行不串行；
+     ④ 样式不靠 SheetJS（社区版不写样式），直接输出 OOXML；
+     ⑤ 页面设置 A4 纵向、缩放到 1 页宽 1 页高，页边距取预览实测留白，
+        保证每张工作表和预览那张 A4 一样大、打印就是一整张 A4。 */
+
+const GD_FONTMAP={"FangSong":"仿宋","STFangsong":"仿宋","仿宋":"仿宋","SimSun":"宋体","宋体":"宋体",
+  "Songti SC":"宋体","Microsoft YaHei":"微软雅黑","微软雅黑":"微软雅黑","KaiTi":"楷体","楷体":"楷体",
+  "SimHei":"黑体","黑体":"黑体","NSimSun":"新宋体","新宋体":"新宋体"};
+function gdX(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+function gdFontOf(fam){
+  const list=String(fam||"").split(",").map(s=>s.replace(/["']/g,"").trim()).filter(Boolean);
+  for(const n of list) if(GD_FONTMAP[n]) return GD_FONTMAP[n];
+  for(const n of list) if(!/^(serif|sans-serif|monospace|system-ui|-apple-system|arial|helvetica)$/i.test(n)) return n;
+  return "宋体";
 }
+function gdHex(c){
+  const m=String(c||"").match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+  if(!m) return "";
+  if(m[4]!==undefined&&parseFloat(m[4])<0.05) return "";
+  const h=n=>(+n).toString(16).padStart(2,"0").toUpperCase();
+  const v=h(m[1])+h(m[2])+h(m[3]);
+  return v==="FFFFFF"?"":v;         // 纯白等同「无底纹」，不写 fill
+}
+/* 取文字：按浏览器实际换行位置断行。单行文本走快路径（一次 getClientRects），
+   真换行才逐字量；同一视觉行的多个 text node 会合并回同一行，不会被拆散。 */
+function gdText(el){
+  const lines=[];
+  const put=(t,top)=>{
+    if(!t) return;
+    if(lines.length&&Math.abs(lines[lines.length-1].top-top)<2) lines[lines.length-1].text+=t;
+    else lines.push({top,text:t});
+  };
+  const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT,null); let n;
+  while((n=walker.nextNode())){
+    const t=n.nodeValue; if(!t) continue;
+    const pe=n.parentElement;
+    if(pe){ const cs=getComputedStyle(pe); if(cs.display==="none"||cs.visibility==="hidden") continue; }
+    const rng=document.createRange(); rng.selectNodeContents(n);
+    let rs=[];
+    try{ rs=[...rng.getClientRects()].filter(r=>r.width>0.6||r.height>0.6); }catch(e){ rs=[]; }
+    if(rs.length<=1){ put(t, rs.length?rs[0].top:0); continue; }
+    let line="", last=null;
+    for(let i=0;i<t.length;i++){
+      rng.setStart(n,i); rng.setEnd(n,i+1);
+      let r=null; try{ r=rng.getBoundingClientRect(); }catch(e){}
+      if(!r||(!r.width&&!r.height)){ line+=t[i]; continue; }
+      const tp=Math.round(r.top*2)/2;
+      if(last!==null&&Math.abs(tp-last)>=2){ put(line,last); line=t[i]; }
+      else line+=t[i];
+      last=tp;
+    }
+    if(line&&last!==null) put(line,last);
+  }
+  const out=lines.map(l=>l.text.replace(/\u00a0/g," ").replace(/[ \t]+$/,""));
+  while(out.length&&!out[0].trim()) out.shift();
+  while(out.length&&!out[out.length-1].trim()) out.pop();
+  return out.join("\n");
+}
+/* 表格之外要落到 Excel 的文字块：标题 / 表号 / 日期天气 / 签字栏 / 注释。
+   flex 行（.l1、.foot317）按子 span 拆成多块，各自定位，不再固定三段硬切。 */
+function gdBlocks(p){
+  const out=[];
+  const visit=el=>{
+    if(!el||el.nodeType!==1) return;
+    if(el.tagName==="TABLE"||(el.classList&&el.classList.contains("tblwrap"))) return;
+    const cs=getComputedStyle(el); if(cs.display==="none") return;
+    const kids=[...el.children].filter(k=>{
+      if(k.tagName==="TABLE"||(k.classList&&k.classList.contains("tblwrap"))) return false;
+      const d=getComputedStyle(k).display;
+      return d==="block"||d==="flex"||d==="grid"||d==="table"||d==="list-item";
+    });
+    if(kids.length){ kids.forEach(visit); return; }
+    out.push(el);
+  };
+  [...p.children].forEach(visit);
+  return out;
+}
+function gdStyleOf(el){
+  const cs=getComputedStyle(el);
+  const fs=parseFloat(cs.fontSize)||13.3;
+  let ha=cs.textAlign; if(ha==="start") ha="left"; else if(ha==="end") ha="right";
+  if(["left","center","right","justify"].indexOf(ha)<0) ha="left";
+  const va=cs.verticalAlign==="top"?"top":(cs.verticalAlign==="bottom"?"bottom":"center");
+  const padL=parseFloat(cs.paddingLeft)||0;
+  return {pt:Math.round(fs*0.75*10)/10, bold:parseInt(cs.fontWeight,10)>=600,
+    color:gdHex(cs.color)||"000000", bg:gdHex(cs.backgroundColor)||"",
+    ha, va, font:gdFontOf(cs.fontFamily), ls:parseFloat(cs.letterSpacing)||0, wrap:1,
+    ind:(ha==="left"&&padL>=6&&parseFloat(cs.width)>60)?1:0};
+}
+/* 量一页：返回列宽 / 行高 / 网格内容 / 合并区 / 页边距（全部来自实测像素） */
+function gdMeasure(p){
+  const pr=p.getBoundingClientRect();
+  const table=p.querySelector("table");
+  const tds=table?[...table.querySelectorAll("td,th")]:[];
+  const XS=[], YS=[];
+  const addE=(a,v)=>{ if(!isFinite(v)) return; for(let i=0;i<a.length;i++) if(Math.abs(a[i]-v)<1) return; a.push(v); };
+  const ti=[];
+  tds.forEach(td=>{
+    const r=td.getBoundingClientRect();
+    if(r.width<1.5||r.height<1.5) return;
+    addE(XS,r.left); addE(XS,r.right); addE(YS,r.top); addE(YS,r.bottom);
+    const cs=getComputedStyle(td), bw=k=>parseFloat(cs["border"+k+"Width"])||0;
+    ti.push({el:td,l:r.left,r:r.right,t:r.top,b:r.bottom,
+      bt:bw("Top"),br:bw("Right"),bb:bw("Bottom"),bl:bw("Left")});
+  });
+  const blocks=gdBlocks(p).map(el=>{
+    const r=el.getBoundingClientRect();
+    return {el, r, txt:gdText(el)};
+  }).filter(b=>b.r.width>1&&b.r.height>1&&b.txt);
+  blocks.forEach(b=>{ addE(XS,b.r.left); addE(XS,b.r.right); addE(YS,b.r.top); addE(YS,b.r.bottom); });
+  /* 切边：把 <8px 的碎列、<3.5px 的碎行合掉，否则 Excel 会把内容挤成一条线 */
+  const prune=(vals,gap)=>{
+    const s=[...vals].sort((x,y)=>x-y); if(!s.length) return s;
+    const o=[s[0]];
+    for(let i=1;i<s.length;i++) if(s[i]-o[o.length-1]>=gap) o.push(s[i]);
+    const last=s[s.length-1];
+    if(o[o.length-1]<last){
+      if(o.length>1&&last-o[o.length-2]>=gap*0.6) o[o.length-1]=last; else o.push(last);
+    }
+    return o;
+  };
+  const BX=prune(XS,8), BY=prune(YS,3.5);
+  const NC=Math.max(0,BX.length-1), NR=Math.max(0,BY.length-1);
+  const G=new Map();
+  const cell=(r,c)=>{ const k=r+"_"+c; let o=G.get(k);
+    if(!o){ o={t:"",st:null,bd:{t:0,r:0,b:0,l:0}}; G.set(k,o); } return o; };
+  /* 落格：左边取「不超过 l 的最后一条边」，右边取「不小于 r 的第一条边」，
+     保证合并区一定盖住文字矩形本身——用最近的边会让合并区比文字窄 1~2px，
+     Excel 里就会多折一行。 */
+  const at=(arr,v)=>{ let bi=0,bd=1e9; for(let i=0;i<arr.length;i++){ const d=Math.abs(arr[i]-v); if(d<bd){bd=d;bi=i;} } return bi; };
+  const iLE=(arr,v)=>{ let k=0; for(let i=0;i<arr.length;i++) if(arr[i]<=v+0.6) k=i; return k; };
+  const iGE=(arr,v)=>{ for(let i=0;i<arr.length;i++) if(arr[i]>=v-0.6) return i; return arr.length-1; };
+  const spanX=(l,r)=>{ const c1=iLE(BX,l); return [c1,Math.max(c1,iGE(BX,r)-1)]; };
+  const spanY=(t,b)=>{ const r1=iLE(BY,t); return [r1,Math.max(r1,iGE(BY,b)-1)]; };
+  /* 边框：单线网格在预览里是「每格只画右/下」，合并区内部不能有线，
+     所以只在 td 自己的四边（span 的外沿）落框，跨格内部一律不画。 */
+  let topRow=1e9, leftCol=1e9;
+  /* 边框与文字用同一套落格结果，避免「框按最近边、字按包含边」两套算法打架 */
+  const placed=ti.map(x=>{
+    const [c1,c2]=spanX(x.l,x.r), [r1,r2]=spanY(x.t,x.b);
+    if(r1<topRow) topRow=r1; if(c1<leftCol) leftCol=c1;
+    return {x,c1,c2,r1,r2};
+  });
+  const tcs=table?getComputedStyle(table):null;
+  const tbT=tcs?(parseFloat(tcs.borderTopWidth)||0):0, tbL=tcs?(parseFloat(tcs.borderLeftWidth)||0):0;
+  placed.forEach(({x,c1,c2,r1,r2})=>{
+    for(let r=r1;r<=r2;r++) for(let c=c1;c<=c2;c++){
+      const o=cell(r,c);
+      o.bd.t=Math.max(o.bd.t,r===r1?x.bt:0);
+      o.bd.b=Math.max(o.bd.b,r===r2?x.bb:0);
+      o.bd.l=Math.max(o.bd.l,c===c1?x.bl:0);
+      o.bd.r=Math.max(o.bd.r,c===c2?x.br:0);
+      if(r===topRow&&tbT>0) o.bd.t=Math.max(o.bd.t,tbT);   // 表格自身的外框上/左
+      if(c===leftCol&&tbL>0) o.bd.l=Math.max(o.bd.l,tbL);
+    }
+  });
+  const merges=[], seen=new Set();
+  const hit=(r1,c1,r2,c2)=>merges.some(m=>!(m[2]<r1||m[0]>r2||m[3]<c1||m[1]>c2));
+  const place=(el,r1,c1,r2,c2,inCell,offX,txtIn,bdIn)=>{
+    let txt=(txtIn!=null)?txtIn:gdText(el);
+    if(!txt) return;
+    const st=gdStyleOf(el);
+    /* 表格外的单行文字（日期/天气/签字/页码/注释）不开启自动换行：
+       Excel 单元格左右各内缩约 2px，刚好等宽的合并区会多折一行。
+       表格内必须开换行，否则超宽文字会盖到邻格上。 */
+    if(!inCell&&txt.indexOf("\n")<0) st.wrap=0;
+    /* 表格外的左对齐文字（签字栏）跟表格左边缘差 6~7px，是容器的 padding；
+       Excel 用 1 级缩进（≈1 个字宽）等效还原，不然会整体左移。 */
+    if(!inCell&&st.ha==="left"&&offX>=4&&offX<=14) st.ind=1;
+    /* 标题的 letter-spacing:6px 在 Excel 里没有对应属性，用字间空格等效还原 */
+    if(st.ls>=3 && txt.indexOf(" ")<0 && /^[\u4e00-\u9fa5]+$/.test(txt)) txt=txt.split("").join(" ");
+    const o=cell(r1,c1);
+    o.t=txt; o.st=st;
+    if(bdIn) o.bd={t:Math.max(o.bd.t,bdIn.t),r:Math.max(o.bd.r,bdIn.r),
+                   b:Math.max(o.bd.b,bdIn.b),l:Math.max(o.bd.l,bdIn.l)};
+    if(c2>c1||r2>r1){
+      const k=[r1,c1,r2,c2].join("_");
+      if(!seen.has(k)){ seen.add(k); merges.push([r1,c1,r2,c2]); }
+    }
+  };
+  /* 表内每格：文字按浏览器实际换行写入（竖排标签因此天然逐字一行） */
+  placed.forEach(({x,c1,c2,r1,r2})=>place(x.el,r1,c1,r2,c2,true));
+  /* 表格外：标题 / 表号 / 日期天气 / 签字栏 / 注释 */
+  blocks.forEach(b=>{
+    let [c1,c2]=spanX(b.r.left,b.r.right);
+    const [r1,r2]=spanY(b.r.top,b.r.bottom);
+    /* 表格外的文字行不在格子里，Excel 单元格左右各有约 2px 内缩，
+       合并区刚好等于文字宽度就会多折一行；这里往右留 12px 余量，撞到别的块就退回。 */
+    if(c2<NC-1){
+      let j=Math.min(BX.length-1,c2+1);
+      while(j<BX.length-1&&BX[j]<b.r.right+12-0.5) j++;
+      const wide=Math.max(c2,j-1);
+      if(wide>c2&&!hit(r1,c1,r2,wide)) c2=wide;
+    }
+    place(b.el,r1,c1,r2,c2,false,b.r.left-BX[c1]);
+  });
+  const cols=[]; for(let i=0;i<NC;i++) cols.push(BX[i+1]-BX[i]);
+  const rows=[]; for(let i=0;i<NR;i++) rows.push(BY[i+1]-BY[i]);
+  return {cols, rows, G, merges, NC, NR, base:table?gdStyleOf(table):gdStyleOf(p),
+    margin:{l:(BX[0]-pr.left)/96, t:(BY[0]-pr.top)/96,
+            r:(pr.right-BX[NC])/96, b:(pr.bottom-BY[NR])/96}};
+}
+/* 列宽换算：Excel 列宽单位 ≈ (px-5)/7（默认字体数字宽 7px），行高 1px = 0.75pt */
+function gdColW(px){ return Math.max(0.5,Math.round((px-5)/7*100)/100); }
+function gdRowH(px){ return Math.max(0.8,Math.round(px*0.75*10)/10); }
+
+/* 直接写 OOXML 包：workbook / styles / 每页一个 worksheet，全部 inlineStr，不依赖 SheetJS */
+async function gdWriteXlsx(sheets){
+  const enc=new TextEncoder();
+  const fonts=[], fills=['<fill><patternFill patternType="none"/></fill>','<fill><patternFill patternType="gray125"/></fill>'],
+        borders=['<border><left/><right/><top/><bottom/><diagonal/></border>'],
+        xfs=['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'];
+  fonts.push('<font><sz val="11"/><color rgb="FF000000"/><name val="宋体"/><charset val="134"/><family val="3"/></font>');
+  const fI=new Map([["宋体|11|0|000000",0]]), flI=new Map([["",0]]),
+        bI=new Map([["0000",0]]), xI=new Map();
+  const fontAt=st=>{
+    const k=st.font+"|"+st.pt+"|"+(st.bold?1:0)+"|"+st.color;
+    if(fI.has(k)) return fI.get(k);
+    const i=fonts.length;
+    fonts.push('<font>'+(st.bold?"<b/>":"")+'<sz val="'+st.pt+'"/><color rgb="FF'+st.color+'"/>'+
+      '<name val="'+gdX(st.font)+'"/><charset val="134"/><family val="3"/></font>');
+    fI.set(k,i); return i;
+  };
+  const fillAt=st=>{
+    if(!st.bg) return 0;
+    if(flI.has(st.bg)) return flI.get(st.bg);
+    const i=fills.length;
+    fills.push('<fill><patternFill patternType="solid"><fgColor rgb="FF'+st.bg+'"/><bgColor indexed="64"/></patternFill></fill>');
+    flI.set(st.bg,i); return i;
+  };
+  const borderAt=bd=>{
+    /* 必须拼成字符串：用数字相加会把「上+下」和「左+右」都算成 2，
+       结果共享同一条边框，竖线整片消失（用户看到的漏线就是这么来的）。 */
+    const k=""+(bd.t>0?1:0)+(bd.r>0?1:0)+(bd.b>0?1:0)+(bd.l>0?1:0);
+    if(bI.has(k)) return bI.get(k);
+    const sn=w=>w>=1.5?"medium":"thin";
+    const side=(w,tag)=>'<'+tag+' style="'+sn(w)+'"><color rgb="FF000000"/></'+tag+'>';
+    const s=(bd.l>0?side(bd.l,"left"):"<left/>")+(bd.r>0?side(bd.r,"right"):"<right/>")+
+            (bd.t>0?side(bd.t,"top"):"<top/>")+(bd.b>0?side(bd.b,"bottom"):"<bottom/>");
+    const i=borders.length; borders.push("<border>"+s+"<diagonal/></border>");
+    bI.set(k,i); return i;
+  };
+  const xfAt=(st,bd)=>{
+    const k=[fontAt(st),fillAt(st),borderAt(bd),st.ha,st.va,st.ind,st.wrap].join("|");
+    if(xI.has(k)) return xI.get(k);
+    const i=xfs.length;
+    xfs.push('<xf numFmtId="0" fontId="'+fontAt(st)+'" fillId="'+fillAt(st)+'" borderId="'+borderAt(bd)+'" xfId="0"'+
+      ' applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="'+st.ha+'"'+
+      ' vertical="'+st.va+'"'+(st.ind?' indent="'+st.ind+'"':'')+
+      (st.wrap?' wrapText="1"':'')+'/></xf>');
+    xI.set(k,i); return i;
+  };
+  const colStr=n=>{ let s=""; while(n>0){ const m=(n-1)%26; s=String.fromCharCode(65+m)+s; n=(n-m-1)/26; } return s; };
+  const num=v=>Math.round(Math.max(0,v)*1000)/1000;
+  const xmls=[];
+  sheets.forEach((sh,si)=>{
+    const {cols,rows,G,merges,margin,NC,NR,base}=sh;
+    let x='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '+
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'+
+      '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'+
+      '<dimension ref="A1:'+colStr(Math.max(1,NC))+Math.max(1,NR)+'"/>'+
+      '<sheetViews><sheetView'+(si===0?' tabSelected="1"':'')+' showGridLines="0" workbookViewId="0"/></sheetViews>'+
+      '<sheetFormatPr defaultColWidth="8.43" defaultRowHeight="13.5"/>';
+    x+='<cols>'+cols.map((w,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+gdColW(w)+'" customWidth="1"/>').join("")+'</cols>';
+    x+='<sheetData>';
+    for(let r=0;r<NR;r++){
+      x+='<row r="'+(r+1)+'" ht="'+gdRowH(rows[r])+'" customHeight="1">';
+      for(let c=0;c<NC;c++){
+        const o=G.get(r+"_"+c); if(!o) continue;
+        const hasB=o.bd.t||o.bd.r||o.bd.b||o.bd.l;
+        if(!o.t&&!hasB) continue;
+        const st=o.st||base, sid=xfAt(st,o.bd), ref=colStr(c+1)+(r+1);
+        x+=o.t
+          ? '<c r="'+ref+'" s="'+sid+'" t="inlineStr"><is><t xml:space="preserve">'+gdX(o.t)+'</t></is></c>'
+          : '<c r="'+ref+'" s="'+sid+'"/>';
+      }
+      x+='</row>';
+    }
+    x+='</sheetData>';
+    if(merges.length) x+='<mergeCells count="'+merges.length+'">'+
+      merges.map(m=>'<mergeCell ref="'+colStr(m[1]+1)+(m[0]+1)+':'+colStr(m[3]+1)+(m[2]+1)+'"/>').join("")+'</mergeCells>';
+    /* A4 纵向 + 一页宽一页高：页边距用预览实测留白，比例 100%，打印就是一张 A4 */
+    x+='<pageMargins left="'+num(margin.l)+'" right="'+num(margin.r)+'" top="'+num(margin.t)+
+       '" bottom="'+num(margin.b)+'" header="0" footer="0"/>'+
+       '<pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="1" horizontalDpi="96" verticalDpi="96"/>'+
+       '<headerFooter/></worksheet>';
+    xmls.push(x);
+  });
+  const styles='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'+
+    '<fonts count="'+fonts.length+'">'+fonts.join("")+'</fonts>'+
+    '<fills count="'+fills.length+'">'+fills.join("")+'</fills>'+
+    '<borders count="'+borders.length+'">'+borders.join("")+'</borders>'+
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'+
+    '<cellXfs count="'+xfs.length+'">'+xfs.join("")+'</cellXfs>'+
+    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'+
+    '<dxfs count="0"/><tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/>'+
+    '</styleSheet>';
+  const wb='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '+
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'+
+    '<bookViews><workbookView/></bookViews><sheets>'+
+    sheets.map((sh,i)=>'<sheet name="'+gdX(sh.name)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join("")+
+    '</sheets><calcPr calcId="0"/></workbook>';
+  const wbRels='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+    sheets.map((sh,i)=>'<Relationship Id="rId'+(i+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join("")+
+    '<Relationship Id="rId'+(sheets.length+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'+
+    '</Relationships>';
+  const ct='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'+
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'+
+    '<Default Extension="xml" ContentType="application/xml"/>'+
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'+
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+
+    sheets.map((sh,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join("")+
+    '</Types>';
+  const root='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'+
+    '</Relationships>';
+  const files=[
+    {name:"[Content_Types].xml",data:enc.encode(ct)},
+    {name:"_rels/.rels",data:enc.encode(root)},
+    {name:"xl/workbook.xml",data:enc.encode(wb)},
+    {name:"xl/_rels/workbook.xml.rels",data:enc.encode(wbRels)},
+    {name:"xl/styles.xml",data:enc.encode(styles)}
+  ];
+  xmls.forEach((sx,i)=>files.push({name:"xl/worksheets/sheet"+(i+1)+".xml",data:enc.encode(sx)}));
+  const zip=zipStore(files);
+  return new Blob([await zip.arrayBuffer()],
+    {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+
 async function exportXlsxPages(){
   const all=[...document.querySelectorAll("#logs .log-page")];
   if(!all.length){ setStatus("还没有生成日志，请先点「🚀 生成全部日志」",true); return; }
-  if(typeof XLSX==="undefined"){
-    setStatus("正在准备 Excel 组件…");
-    try{ await loadXLSX(); }catch(e){ setStatus("Excel 组件加载失败（"+((e&&e.message)||e)+"）",true); return; }
+  /* 预览没打开时页面在 display:none 的容器里，量到的尺寸全是 0。
+     临时把预览面板按 794px（A4 宽）摆到屏幕外真排一次版，量完立刻还原。
+     不还原就会闪一下；不临时排版就会量到 0，导出必然是错的。 */
+  let undo=null;
+  if(all[0].getBoundingClientRect().width<10){
+    const panel=document.getElementById("preview")||document.getElementById("logs");
+    if(panel){
+      const old=panel.getAttribute("style");
+      panel.setAttribute("style",(old?old+";":"")+
+        "display:block;position:fixed;left:-99999px;top:0;right:auto;bottom:auto;"+
+        "width:794px;height:auto;max-height:none;overflow:visible;z-index:-1;");
+      undo=()=>{ old?panel.setAttribute("style",old):panel.removeAttribute("style"); };
+    }
   }
+  try{ return await exportXlsxPagesCore(all); }
+  finally{ if(undo) undo(); }
+}
+async function exportXlsxPagesCore(all){
   const r=expRange(all.length);
   const pages=all.slice(r.from-1,r.to);
+  if(!pages.length){ setStatus("这些页面里没有找到可导出的表格",true); return; }
   const g=genTpl();
   const tplName=g?g.name:(curTpl()==="muni"?"市政施工日志":"建筑施工日志（GD-C1-317）");
-  const wb=XLSX.utils.book_new();
-
-  /* 首页目录：一眼看出是哪套模板、导了多少页，跟数据表区分开 */
   const firstCode=pages[0]&&(pages[0].querySelector('[data-f="code"]')||{}).textContent;
   const defCode=(g&&g.code)||String(firstCode||"").trim()||(curTpl()==="muni"?"市政施·通-6":"GD-C1-317");
-  const dir=XLSX.utils.aoa_to_sheet([
-    ["施工日志 Excel 日志表（逐页）"],
-    ["日志模板",tplName],["表号",defCode],
-    ["导出页数",pages.length],["导出范围",expScopeName(r)],
-    ["导出时间",new Date().toLocaleString()],
-    ["说明","每张工作表对应一页生成好的施工日志；需要原始行数据和统计表请用「导出 Excel 数据表」。"],
-    ["用法","Excel / WPS 打开后可直接改字、加行、调列宽；表格线已注入细边框。"]
-  ]);
-  dir["!cols"]=[{wch:14},{wch:82}];
-  XLSX.utils.book_append_sheet(wb,dir,"目录");
-
-  const sheetRoles={};   // sheet 名 → 每格角色矩阵，交给样式注入函数按角色上字体/对齐
+  /* 首页目录：一眼看出哪套模板、导了多少页 */
+  const dirSt=(pt,bold,ha)=>({pt,bold,color:"262626",bg:"",ha,va:"center",font:"宋体",ls:0,ind:0});
+  const DG=new Map(), dCols=[92,620], dRows=[34,26,24,24,24,24,24,24];
+  const dput=(rr,cc,t,st)=>DG.set(rr+"_"+cc,{t,bd:{t:0,r:0,b:0,l:0},st});
+  dput(0,0,"施工日志 Excel 日志表（逐页）",dirSt(14,true,"center"));
+  [[1,"日志模板",tplName],[2,"表号",defCode],[3,"导出页数",pages.length+" 页"],
+   [4,"导出范围",expScopeName(r)],[5,"导出时间",new Date().toLocaleString()],
+   [6,"页面设置","A4 纵向 · 一页宽一页高 · 与预览版式 1:1"],
+   [7,"说明","每张工作表=预览里的那一页，字号/行高/列宽/合并/边框按预览实测写入。"]]
+    .forEach(([rr,k,v])=>{ dput(rr,0,k,dirSt(10.5,true,"left")); dput(rr,1,String(v),dirSt(10.5,false,"left")); });
+  const sheets=[{name:"目录", cols:dCols, rows:dRows, G:DG,
+    merges:[[0,0,0,1]], NC:2, NR:dRows.length, base:dirSt(10.5,false,"left"),
+    margin:{l:0.55,t:0.55,r:0.55,b:0.55}}];
   pages.forEach((p,i)=>{
-    const tab=p.querySelector("table");
-    const colEls=tab?[...tab.querySelectorAll("colgroup col")]:[];
-    const colN=Math.max(7,colEls.length||7);
-    const srows=[], roles=[], merges=[], rowH=[]; let off=0;
-    const clean=s=>String(s||"").replace(/\u00a0/g," ").replace(/\s+/g," ").trim();
-    /* 1px ≈ 0.75pt：把预览页实测像素高度换成 Excel 行高 */
-    const px2pt=v=>Math.max(12,Math.round((v||18)*0.75*10)/10);
-    const addLine=(text,role,hpx)=>{
-      if(!text) return;
-      srows.push([text]); roles.push([role||"data"]); rowH.push(px2pt(hpx));
-      if(colN>1) merges.push({s:{r:off,c:0},e:{r:off,c:colN-1}});
-      off++;
-    };
-    /* 按页面 DOM 顺序还原：标题 / 表号 / 日期天气 / 主表 / 签字栏 / 注释，
-       不再只导 table，否则建筑页的 meta317、foot317、note317 全丢掉。 */
-    [...p.children].forEach((ch,ci)=>{
-      const cn=String(ch.className||"");
-      if(ch.classList.contains("tblwrap") && tab){
-        const t=xlsxTableAoa(tab);
-        t.aoa.forEach((row,rr)=>{
-          srows.push(Array.from({length:colN},(_,c)=>row[c]||""));
-          roles.push(Array.from({length:colN},(_,c)=>t.roles[rr][c]||"data"));
-          rowH.push(px2pt(t.rowPx&&t.rowPx[rr]));
-        });
-        t.merges.forEach(m=>merges.push({s:{r:m.s.r+off,c:m.s.c},e:{r:m.e.r+off,c:m.e.c}}));
-        off+=t.aoa.length;
-      }else if(/no317|ngen|nmuni|pmu/.test(cn)){
-        /* 表号/页码行：编号输入框是 3 个子元素，必须整行取 textContent，
-           否则「GD-C1-317001」会被拆成 0/0/1 三行（之前的错位根因）。 */
-        addLine(clean(ch.textContent),"code",18);
-      }else if(/meta317|meta/.test(cn)){
-        const sub=25;   /* A4 上日期天气区实测约 49px，拆两行每行 25px */
-        [...ch.children].forEach(s=>addLine(clean(s.textContent),"meta",sub));
-        if(!ch.children.length) addLine(clean(ch.textContent),"meta",sub);
-      }else if(/(^|\s)foot317(\s|$)|genfoot/.test(cn)){
-        addLine(clean(ch.textContent),"sign",15);
-      }else if(/(^|\s)note317(\s|$)/.test(cn)){
-        addLine(clean(ch.textContent),"foot",15);
-      }else if(/(^|\s)t317(\s|$)|(^|\s)tgen(\s|$)|(^|\s)tmuni(\s|$)/.test(cn)){
-        addLine(clean(ch.textContent),"title",24);
-      }else{
-        addLine(clean(ch.textContent),"data",18);
-      }
-    });
-    const ws=XLSX.utils.aoa_to_sheet(srows);
-    ws["!merges"]=merges;
-    /* 列宽：预览表宽 734px、7 列实测 33/176/139/103/88/77/117px。
-       Excel 列宽单位 ≈ (px-5)/7，据此把百分比换算成接近 A4 的绝对宽度。 */
-    ws["!cols"]=colEls.length
-      ? colEls.map(c=>{
-          const m=String(c.getAttribute("style")||"").match(/width:\s*([\d.]+)%/);
-          const pct=m?parseFloat(m[1]):14;
-          return {wch:Math.max(4,Math.round((734*pct/100-5)/7*10)/10)};
-        })
-      : Array.from({length:colN},()=>({wch:16}));
-    /* 行高用页面实测值（px→pt）。预览未打开时 getBoundingClientRect 为 0，
-       故按角色写入 A4 实测高度兜底：表头55.5px / 数据48.5px / 记事48.5px / 空白107.6px。 */
-    let firstData=true;
-    ws["!rows"]=srows.map((_,ri)=>{
-      const rr=roles[ri]||[];
-      const rk=rr[0]||"data";
-      if(rk==="title") return {hpt:18};
-      if(rk==="code") return {hpt:13.5};
-      if(rk==="meta") return {hpt:18.8};
-      if(rk==="foot"||rk==="sign") return {hpt:11.3};
-      /* 行内有表头格 → 表头行；有竖排标签+记事 → 记事行；只有竖排标签的是表头行 */
-      if(rr.indexOf("head")>=0) return {hpt:41.6};
-      if(rr.indexOf("notes")>=0) return {hpt:36.4};
-      if(rk==="vlabel") return {hpt:41.6};
-      /* data：首条数据行有内容实测 90px，其余空白行 48.5px */
-      const h=firstData?67.6:36.4; firstData=false;
-      return {hpt:h};
-    });
-    const sname=`日志${String(r.from+i).padStart(3,"0")}`;
-    sheetRoles[sname]=roles;
-    XLSX.utils.book_append_sheet(wb,ws,sname);
+    let m;
+    try{ m=gdMeasure(p); }catch(e){ m=null; console.error('gdMeasure',e&&e.stack||e); }
+    if(m&&m.NC>0&&m.NR>0){
+      const nm="日志"+String(r.from+i).padStart(3,"0");
+      sheets.push({name:nm, cols:m.cols, rows:m.rows, G:m.G, merges:m.merges,
+        NC:m.NC, NR:m.NR, base:m.base, margin:m.margin});
+    }
   });
-
-  if(wb.SheetNames.length<2){ setStatus("这些页面里没有找到可导出的表格",true); return; }
+  if(sheets.length<2){ setStatus("这些页面里没有找到可导出的表格",true); return; }
   const xname=`施工日志Excel表_${tplName}_${expScopeName(r)}.xlsx`;
-  const rawBlob=new Blob([XLSX.write(wb,{bookType:"xlsx",type:"array"})],
-    {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
-  const outBlob=await xlsxStylePages(rawBlob,sheetRoles).catch(e=>{
-    console.warn("样式注入失败，退回无样式版本：",e); return xlsxAddBorder(rawBlob).catch(()=>rawBlob);
-  });
+  let outBlob;
+  try{ outBlob=await gdWriteXlsx(sheets); }
+  catch(e){ console.warn("Excel 生成失败：",e); setStatus("Excel 生成失败："+((e&&e.message)||e),true); return; }
   dlBlob(outBlob,xname);
-  setStatus(`已导出 Excel 日志表：${tplName} ${pages.length} 页，每页一张工作表（${expScopeName(r)}）`+dlTail());
+  setStatus(`已导出 Excel 日志表：${tplName} ${pages.length} 页，每页一张工作表，A4 纵向一页一张（${expScopeName(r)}）`+dlTail());
 }
 /* 日志预览工具栏与「生成与导出」区共用同一套导出逻辑 */
 $("btnXlsxPages").addEventListener("click",exportXlsxPages);
@@ -7740,158 +7979,6 @@ async function unzipEntries(u8){
     p+=46+nl+el+cl;
   }
   return out;
-}
-/* ========== r86 真样式注入：宋体 / 字号 / 加粗 / 居中 / 竖排 / A4 页面 ==========
-   SheetJS 社区版不写单元格样式，这里直接改 OOXML：
-   ① styles.xml 补 fonts / fills / borders / cellXfs；
-   ② 每个 sheet 按 sheetRoles 给单元格指定 s 样式索引；
-   ③ 加 pageMargins / pageSetup，让 WPS/Excel 打开就是 A4 纵向一页宽。
-   任何一步结构不符就抛错，由调用方退回 xlsxAddBorder，保证文件一定能打开。 */
-async function xlsxStylePages(blob, sheetRoles){
-  const buf=new Uint8Array(await blob.arrayBuffer());
-  const files=await unzipEntries(buf);
-  const styles=files.find(f=>f.name==="xl/styles.xml");
-  const wbFile=files.find(f=>f.name==="xl/workbook.xml");
-  const relFile=files.find(f=>f.name==="xl/_rels/workbook.xml.rels");
-  if(!styles||!wbFile||!relFile) throw new Error("xlsx 结构不完整");
-  const dec=new TextDecoder(), enc=new TextEncoder();
-
-  /* sheet 名 → sheetN.xml：从 workbook.xml + rels 解析，不能 assume 顺序 */
-  let wbXml=dec.decode(wbFile.data), relXml=dec.decode(relFile.data);
-  const rid2target={};
-  relXml.replace(/<Relationship[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"/g,(_m,id,t)=>{
-    rid2target[id]=String(t).replace(/^\/?xl\//,"").replace(/^\//,""); return _m;
-  });
-  const sheetFile={};
-  wbXml.replace(/<sheet\b[^>]*name="([^"]+)"[^>]*r:id="([^"]+)"/g,(_m,name,rid)=>{
-    sheetFile[name]="xl/"+(rid2target[rid]||"worksheets/sheet1.xml"); return _m;
-  });
-
-  let st=dec.decode(styles.data);
-  const grab=tag=>{ const m=st.match(new RegExp("<"+tag+' count="(\\d+)">([\\s\\S]*?)</'+tag+">")); return m?{m,start:+m[1],inner:m[2]}:null; };
-  const put=(tag,o,add)=>{ st=st.replace(o.m[0],"<"+tag+' count="'+(o.start+add.length)+'">'+o.inner+add.join("")+"</"+tag+">"); return o.start; };
-
-  /* 字体：0 原默认；1 标题16粗；2 表号/注释9；3 表头10粗；4 正文10；5 竖排10粗；6 目录标题14粗 */
-  const fo=grab("fonts");
-  if(!fo) throw new Error("no fonts");
-  const f0=put("fonts",fo,[
-    '<font><b/><sz val="16"/><color rgb="FF000000"/><name val="SimSun"/><family val="3"/></font>',
-    '<font><sz val="9"/><color rgb="FF444444"/><name val="SimSun"/><family val="3"/></font>',
-    '<font><b/><sz val="10"/><color rgb="FF000000"/><name val="SimSun"/><family val="3"/></font>',
-    '<font><sz val="10"/><color rgb="FF000000"/><name val="SimSun"/><family val="3"/></font>',
-    '<font><b/><sz val="10"/><color rgb="FF000000"/><name val="SimSun"/><family val="3"/></font>',
-    '<font><b/><sz val="14"/><color rgb="FF000000"/><name val="SimSun"/><family val="3"/></font>'
-  ]);
-  const F={title:f0,small:f0+1,head:f0+2,body:f0+3,vert:f0+4,dir:f0+5};
-
-  /* 底纹：0 none / 1 gray125 / 2 表头浅灰 */
-  const fi=grab("fills");
-  if(!fi) throw new Error("no fills");
-  const fl0=put("fills",fi,[
-    '<fill><patternFill patternType="solid"><fgColor rgb="FFF2F2F2"/><bgColor indexed="64"/></patternFill></fill>'
-  ]);
-  const FILL_HEAD=fl0;
-
-  /* 边框：追加细黑框 */
-  const bo=grab("borders");
-  if(!bo) throw new Error("no borders");
-  const b0=put("borders",bo,[
-    '<border><left style="thin"><color rgb="FF000000"/></left><right style="thin"><color rgb="FF000000"/></right>'+
-    '<top style="thin"><color rgb="FF000000"/></top><bottom style="thin"><color rgb="FF000000"/></bottom><diagonal/></border>'
-  ]);
-
-  /* cellXfs：按角色建样式 */
-  const xo=grab("cellXfs");
-  if(!xo) throw new Error("no cellXfs");
-  const xf=(fontId,fillId,align)=>`<xf numFmtId="0" fontId="${fontId}" fillId="${fillId}" borderId="${b0}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment ${align}/></xf>`;
-  const A={
-    title:'horizontal="center" vertical="center"',
-    code:'horizontal="right" vertical="center"',
-    meta:'horizontal="left" vertical="center" wrapText="1"',
-    head:'horizontal="center" vertical="center" wrapText="1"',
-    vlabel:'horizontal="center" vertical="center" textRotation="255"',
-    data:'horizontal="center" vertical="center" wrapText="1"',
-    notes:'horizontal="left" vertical="center" wrapText="1"',
-    sign:'horizontal="left" vertical="center" wrapText="1"',
-    foot:'horizontal="left" vertical="center" wrapText="1"'
-  };
-  const addXf=[
-    xf(F.title,0,A.title),          // +0 title
-    xf(F.small,0,A.code),           // +1 code
-    xf(F.body,0,A.meta),            // +2 meta
-    xf(F.head,FILL_HEAD,A.head),    // +3 head
-    xf(F.vert,0,A.vlabel),          // +4 vlabel（竖排）
-    xf(F.body,0,A.data),            // +5 data
-    xf(F.body,0,A.notes),           // +6 notes
-    xf(F.body,0,A.sign),            // +7 sign
-    xf(F.small,0,A.foot),           // +8 foot
-    xf(F.dir,0,A.title),            // +9 目录标题
-    xf(F.body,0,A.notes)            // +10 目录正文
-  ];
-  const x0=put("cellXfs",xo,addXf);
-  const S={title:x0,code:x0+1,meta:x0+2,head:x0+3,vlabel:x0+4,data:x0+5,notes:x0+6,sign:x0+7,foot:x0+8};
-  styles.data=enc.encode(st);
-
-  /* 给每个 sheet 的单元格按角色设 s，并补 A4 页面设置 */
-  files.forEach(f=>{
-    const m=f.name.match(/^xl\/worksheets\/sheet\d+\.xml$/);
-    if(!m) return;
-    let s=dec.decode(f.data);
-    let name=null;
-    for(const k in sheetFile) if(sheetFile[k]===f.name){ name=k; break; }
-    const rm=name&&sheetRoles[name]?sheetRoles[name]:null;
-    const isDir=name==="目录";
-    s=s.replace(/<c r="([A-Z]+)(\d+)"([^>]*)>/g,(full,col,rowN,rest)=>{
-      let role="data";
-      if(isDir) role=(+rowN===1)?"title":"dirbody";
-      else if(rm){
-        const row=rm[(+rowN)-1]||[];
-        role=row[col.charCodeAt(0)-65]||"data";
-      }
-      const sid=role==="title"?S.title:role==="code"?S.code:role==="meta"?S.meta:role==="head"?S.head
-        :role==="vlabel"?S.vlabel:role==="notes"?S.notes:role==="sign"?S.sign:role==="foot"?S.foot
-        :role==="dirbody"?x0+10:S.data;
-      const rest2=rest.replace(/\s+s="\d+"/,"");
-      return `<c r="${col}${rowN}" s="${sid}"${rest2}>`;
-    });
-    /* 补齐合并格从属格的边框：SheetJS 只给合并区左上角写一个 <c>，
-       WPS/Excel 画合并区外框时依赖从属格也存在且带边框；缺了就只画出
-       左上角一小段线（用户看到的「漏线」/标题左上几条短横线）。 */
-    const colNo=c=>{let n=0;for(const ch of c) n=n*26+(ch.charCodeAt(0)-64);return n;};
-    const colStr=n=>{let r="";while(n>0){const q=(n-1)%26;r=String.fromCharCode(65+q)+r;n=(n-q-1)/26;}return r;};
-    const needCell={}; let mm; const mergeRe=/<mergeCell ref="([A-Z]+\d+):([A-Z]+\d+)"\/>/g;
-    while((mm=mergeRe.exec(s))){
-      const a=mm[1].match(/([A-Z]+)(\d+)/), b=mm[2].match(/([A-Z]+)(\d+)/);
-      const c1=colNo(a[1]), c2=colNo(b[1]), r1=+a[2], r2=+b[2];
-      for(let rr=r1;rr<=r2;rr++){
-        if(!needCell[rr]) needCell[rr]=new Set();
-        for(let cc=c1;cc<=c2;cc++) needCell[rr].add(cc);
-      }
-    }
-    s=s.replace(/<row r="(\d+)"([^>]*)>([\s\S]*?)<\/row>/g,(full,rn,attrs,inner)=>{
-      const ns=needCell[+rn]; if(!ns) return full;
-      let add="";
-      ns.forEach(cc=>{
-        const ref=colStr(cc)+rn;
-        if(inner.indexOf('<c r="'+ref+'"')<0) add+='<c r="'+ref+'" s="'+S.data+'"/>';
-      });
-      return '<row r="'+rn+'"'+attrs+'>'+inner+add+'</row>';
-    });
-    if(!/<pageMargins/.test(s)){
-      /* sheetPr 必须在 worksheet 最前，pageMargins/pageSetup 在末尾 */
-      s=s.replace(/(<worksheet\b[^>]*>)/,'$1<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>');
-      s=s.replace(/<\/worksheet>/,
-        /* A4 794px 宽、表格 734px、左右各留 30px ≈ 0.31in；上下 20/16px ≈ 0.21/0.17in */
-        '<pageMargins left="0.31" right="0.31" top="0.21" bottom="0.17" header="0" footer="0"/>'+
-        '<pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="1"/>'+
-        '</worksheet>');
-    }
-    f.data=enc.encode(s);
-  });
-
-  const zip=zipStore(files.map(f=>({name:f.name,data:f.data})));
-  return new Blob([await zip.arrayBuffer()],
-    {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
 }
 
 async function xlsxAddBorder(blob){
