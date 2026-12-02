@@ -7561,7 +7561,11 @@ $("btnXlsx").addEventListener("click",async()=>{
 const GD_FONTMAP={"FangSong":"仿宋","STFangsong":"仿宋","仿宋":"仿宋","SimSun":"宋体","宋体":"宋体",
   "Songti SC":"宋体","Microsoft YaHei":"微软雅黑","微软雅黑":"微软雅黑","KaiTi":"楷体","楷体":"楷体",
   "SimHei":"黑体","黑体":"黑体","NSimSun":"新宋体","新宋体":"新宋体"};
-function gdX(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+function gdX(s){
+  /* 去掉 XML 不允许的控制字符（ - 等），否则 Excel 打开会提示修复 */
+  return String(s==null?"":s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,"")
+    .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
 function gdFontOf(fam){
   const list=String(fam||"").split(",").map(s=>s.replace(/["']/g,"").trim()).filter(Boolean);
   for(const n of list) if(GD_FONTMAP[n]) return GD_FONTMAP[n];
